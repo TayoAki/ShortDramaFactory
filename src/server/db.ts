@@ -173,6 +173,8 @@ create table if not exists board_comments (
   body text not null,
   created_at timestamptz not null default now()
 );
+alter table board_comments add column if not exists parent_id uuid references board_comments(id) on delete cascade;
+alter table board_comments add column if not exists from_maker boolean not null default false;
 create table if not exists api_tokens (
   id uuid primary key default gen_random_uuid(),
   workspace_id uuid not null references workspaces(id) on delete cascade,

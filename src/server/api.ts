@@ -338,7 +338,7 @@ const routes: [string, RegExp, Handler][] = [
       shots: await sql`select * from shots where episode_id = ${episode.id} order by idx`,
       templates: TEMPLATES.map(({ key, name, about, panels }) => ({ key, name, about, panels: panels.length })),
       notes: await sql`select id, after_shot_id, body, pos_x, pos_y from board_notes where episode_id = ${episode.id} order by created_at`,
-      comments: await sql`select id, shot_id, author, body, created_at from board_comments where episode_id = ${episode.id} order by created_at`,
+      comments: await sql`select id, shot_id, parent_id, from_maker, author, body, created_at from board_comments where episode_id = ${episode.id} order by created_at`,
       library: !!PEXELS(),
       takes: await sql`select t.id, t.shot_id, t.kind, t.status, t.asset_id, t.picked, t.note, t.direction, t.error, t.model, t.cost_cents::float, t.created_at
         from takes t join shots s on s.id = t.shot_id where s.episode_id = ${episode.id} order by t.created_at`,
@@ -417,6 +417,15 @@ const routes: [string, RegExp, Handler][] = [
   ["PATCH", /^notes\/([^/]+)$/, async (c) =>
     patch("board_notes", c.p[0], c.ws, pick(c.body, { body: (v) => str(v, 1000), after_shot_id: uuid, pos_x: num, pos_y: num }))],
   ["DELETE", /^notes\/([^/]+)$/, async (c) => sql`delete from board_notes where id = ${c.p[0]} and workspace_id = ${c.ws}`.then(() => ({}))],
+  // The maker's answer to a comment. It shows on the shared page under that comment, marked as the maker's.
+  ["POST", /^comments\/([^/]+)\/reply$/, async (c) => {
+    const parent = await own("board_comments", c.p[0], c.ws);
+    const text = str(c.body.body, 1000).trim();
+    if (!text) throw new HttpError(400, "Write a reply first.");
+    await sql`insert into board_comments (workspace_id, episode_id, shot_id, parent_id, from_maker, author, body)
+      values (${c.ws}, ${parent.episode_id}, ${parent.shot_id}, ${parent.parent_id ?? parent.id}, true, ${str(c.me.name, 60).trim() || "The maker"}, ${text})`;
+    return {};
+  }],
   ["DELETE", /^comments\/([^/]+)$/, async (c) => sql`delete from board_comments where id = ${c.p[0]} and workspace_id = ${c.ws}`.then(() => ({}))],
   // Puts every panel and note back on the automatic layout.
   ["POST", /^episodes\/([^/]+)\/tidy$/, async (c) => {
@@ -609,7 +618,7 @@ async function serveAsset(req: Request, url: URL, id: string): Promise<Response>
 async function sharedBoard(req: Request, token: string, rest: string[], body: Row): Promise<Response> {
   const [ep] = token.length >= 16 ? await sql`select e.id, e.workspace_id, e.number, e.title, e.synopsis, d.title as drama from episodes e join dramas d on d.id = e.drama_id where e.share_token = ${token}` : [];
   if (!ep) return json({ error: "This link no longer works." }, 404);
-  const shots = await sql`select s.id, s.idx, s.framing, s.seconds, s.picture, s.line, s.delivery, c.name as speaker,
+  const shots = await sql`select s.id, s.idx, s.framing, s.seconds, s.picture, s.line, s.delivery, s.pos_x, s.pos_y, c.name as speaker,
       (select t.asset_id from takes t where t.shot_id = s.id and t.kind = 'image' and t.status = 'done' and t.asset_id is not null order by t.picked desc, t.created_at desc limit 1) as asset_id
     from shots s left join characters c on c.id = s.speaker_id where s.episode_id = ${ep.id} order by s.idx`;
   if (req.method === "POST" && rest[0] === "comments" && rest.length === 1) {
@@ -618,8 +627,12 @@ async function sharedBoard(req: Request, token: string, rest: string[], body: Ro
     if (!text) return json({ error: "Write a comment first." }, 400);
     const [n] = await sql`select count(*)::int as n from board_comments where episode_id = ${ep.id}`;
     if (n.n >= 300) return json({ error: "This board has reached its limit of 300 comments." }, 400);
+    // A reply joins the thread of the comment it answers, and stays on that comment's shot.
+    const [parent] = uuid(body.parent) ? await sql`select id, parent_id, shot_id from board_comments where id = ${body.parent} and episode_id = ${ep.id}` : [];
+    if (body.parent && !parent) return json({ error: "That comment is gone. Reload the page." }, 400);
     const shot = shots.find((s) => s.idx === Number(body.shot));
-    await sql`insert into board_comments (workspace_id, episode_id, shot_id, author, body) values (${ep.workspace_id}, ${ep.id}, ${shot?.id ?? null}, ${author}, ${text})`;
+    await sql`insert into board_comments (workspace_id, episode_id, shot_id, parent_id, author, body)
+      values (${ep.workspace_id}, ${ep.id}, ${parent ? parent.shot_id : shot?.id ?? null}, ${parent ? parent.parent_id ?? parent.id : null}, ${author}, ${text})`;
     return json({});
   }
   if (req.method !== "GET") return json({ error: "Not found." }, 404);
@@ -631,12 +644,12 @@ async function sharedBoard(req: Request, token: string, rest: string[], body: Ro
     return new Response(Readable.toWeb(fs.createReadStream(assetPath(a))) as ReadableStream, { headers: { "Content-Type": a.mime, "Cache-Control": "private, max-age=3600" } });
   }
   if (rest.length) return json({ error: "Not found." }, 404);
-  const notes = await sql`select n.body, s.idx from board_notes n left join shots s on s.id = n.after_shot_id where n.episode_id = ${ep.id} and n.body <> '' order by n.created_at`;
-  const comments = await sql`select c.author, c.body, c.created_at, s.idx from board_comments c left join shots s on s.id = c.shot_id where c.episode_id = ${ep.id} order by c.created_at`;
+  const notes = await sql`select n.body, n.pos_x, n.pos_y, s.idx from board_notes n left join shots s on s.id = n.after_shot_id where n.episode_id = ${ep.id} order by n.created_at`;
+  const comments = await sql`select c.id, c.parent_id, c.from_maker, c.author, c.body, c.created_at, s.idx from board_comments c left join shots s on s.id = c.shot_id where c.episode_id = ${ep.id} order by c.created_at`;
   return json({ drama: ep.drama, number: ep.number, title: ep.title, synopsis: ep.synopsis,
-    shots: shots.map((s) => ({ number: s.idx, framing: s.framing, seconds: s.seconds, picture: s.picture, line: s.line, delivery: s.delivery, speaker: s.speaker, image: s.asset_id ? `/api/share/${token}/asset/${s.asset_id}` : null })),
-    notes: notes.map((n) => ({ after: n.idx ?? 0, body: n.body })),
-    comments: comments.map((c) => ({ shot: c.idx ?? null, author: c.author, body: c.body, at: c.created_at })) });
+    shots: shots.map((s) => ({ number: s.idx, framing: s.framing, seconds: s.seconds, picture: s.picture, line: s.line, delivery: s.delivery, speaker: s.speaker, x: s.pos_x, y: s.pos_y, image: s.asset_id ? `/api/share/${token}/asset/${s.asset_id}` : null })),
+    notes: notes.map((n) => ({ after: n.idx ?? 0, body: n.body, x: n.pos_x, y: n.pos_y })),
+    comments: comments.map((c) => ({ id: c.id, parent: c.parent_id, maker: c.from_maker, shot: c.idx ?? null, author: c.author, body: c.body, at: c.created_at })) });
 }
 
 export async function handle(req: Request, path: string[]): Promise<Response> {

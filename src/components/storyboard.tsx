@@ -1,6 +1,7 @@
 "use client";
 import { useRef, useState } from "react";
 import { ago, api, asset } from "@/lib/client";
+import { CARD, CELL_Y, NOTE_H, arrow, autoPos, type Pos } from "@/lib/board";
 import { PictureDialog } from "@/components/picture-dialog";
 import { AutoText, Button, ErrorNote, Input, Modal, Select, cx, useAction } from "@/components/ui";
 
@@ -24,9 +25,7 @@ type Props = {
 
 const SHOT = "application/x-sdf-shot";
 const NOTE = "application/x-sdf-note";
-// The free canvas: every card is this wide, and cards without a place of their own sit on a grid in shot order.
-const CARD = 232, CELL_X = 256, CELL_Y = 720, NOTE_H = 150, COLS = 5;
-type Pos = { x: number; y: number };
+
 const images = (list: FileList | null) => Array.from(list ?? []).filter((f) => f.type.startsWith("image/"));
 
 /**
@@ -56,7 +55,8 @@ export function Storyboard({ episode, shots, takes, characters, mutate, patch, o
     await api(`notes/${id}`, { method: "PATCH", body: { after_shot_id: i < 0 ? null : shots[Math.min(i, shots.length - 1)].id } });
     await mutate();
   });
-  const countFor = (id: string) => comments.filter((c) => c.shot_id === id).length;
+  const threads = comments.filter((c) => !c.parent_id);
+  const countFor = (id: string) => threads.filter((c) => c.shot_id === id).length;
   const a = useAction();
   const [drag, setDrag] = useState<string | null>(null);
   const [target, setTarget] = useState<string | null>(null);
@@ -110,7 +110,7 @@ export function Storyboard({ episode, shots, takes, characters, mutate, patch, o
         )}
         {shots.length > 0 && !canvas && <Button onClick={() => addNote()}>Add note</Button>}
         {shots.length > 0 && <Button busy={scripting} disabled={!hasPictures} onClick={onScript}>{scripting ? "Writing from the pictures" : "Write script from pictures"}</Button>}
-        {(comments.length > 0 || shared) && <Button data-region="comments" onClick={() => setReading(true)}>{comments.length ? `Comments (${comments.length})` : "Comments"}</Button>}
+        {(comments.length > 0 || shared) && <Button data-region="comments" onClick={() => setReading(true)}>{threads.length ? `Comments (${threads.length})` : "Comments"}</Button>}
         {shots.length > 0 && <Button data-region="share" onClick={() => setSharing(true)}>{shared ? "Shared" : "Share"}</Button>}
       </div>
       {sharing && <ShareDialog episode={episode} shared={shared} mutate={mutate} onClose={() => setSharing(false)} />}
@@ -328,7 +328,7 @@ function Canvas({ items, shots, scroller, zoom, setZoom, patch, onAddNote, onTid
   // Places being dragged, or saved and not yet back from the server.
   const [moved, setMoved] = useState<Record<string, Pos>>({});
   const [grab, setGrab] = useState<{ id: string; px: number; py: number; x: number; y: number } | null>(null);
-  const at = (row: Row, seq: number): Pos => moved[row.id] ?? (row.pos_x != null && row.pos_y != null ? { x: row.pos_x, y: row.pos_y } : { x: 24 + (seq % COLS) * CELL_X, y: 24 + Math.floor(seq / COLS) * CELL_Y });
+  const at = (row: Row, seq: number): Pos => moved[row.id] ?? (row.pos_x != null && row.pos_y != null ? { x: row.pos_x, y: row.pos_y } : autoPos(seq));
   const placed = items.map((it, seq) => ({ ...it, row: (it.shot ?? it.note)!, pos: at((it.shot ?? it.note)!, seq) }));
   const handleFor = (row: Row, path: string, pos: Pos): Handle => ({
     onPointerDown: (e) => { e.currentTarget.setPointerCapture(e.pointerId); setGrab({ id: row.id, px: e.clientX, py: e.clientY, x: pos.x, y: pos.y }); },
@@ -348,7 +348,7 @@ function Canvas({ items, shots, scroller, zoom, setZoom, patch, onAddNote, onTid
   });
   const width = Math.max(1400, ...placed.map((p) => p.pos.x + CARD + 480));
   const height = Math.max(900, ...placed.map((p) => p.pos.y + CELL_Y + 240));
-  const centre = (id: string): Pos => { const p = placed.find((x) => x.row.id === id)!.pos; return { x: p.x + CARD / 2, y: p.y + 220 }; };
+  const posOf = (id: string): Pos => placed.find((x) => x.row.id === id)!.pos;
   const steps = [0.5, 0.75, 1];
   // The first empty spot in view, reading left to right and then down, so a new note never lands on top of a card.
   const freeSpot = (): Pos => {
@@ -373,13 +373,7 @@ function Canvas({ items, shots, scroller, zoom, setZoom, patch, onAddNote, onTid
           <div className="relative origin-top-left" style={{ width, height, transform: `scale(${zoom})` }}>
             <svg aria-hidden width={width} height={height} className="pointer-events-none absolute inset-0 text-dim">
               <defs><marker id="sdf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="currentColor" /></marker></defs>
-              {shots.slice(1).map((s, i) => {
-                const a = centre(shots[i].id), b = centre(s.id);
-                // Stop the line at the edge of the next card so the arrowhead shows.
-                const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
-                const cut = Math.min(len / 2, Math.abs(dx) * 220 > Math.abs(dy) * (CARD / 2) ? (CARD / 2 + 6) * len / Math.abs(dx) : 226 * len / Math.abs(dy || 1));
-                return <line key={s.id} x1={a.x} y1={a.y} x2={b.x - dx / len * cut} y2={b.y - dy / len * cut} stroke="currentColor" strokeWidth={1.5} strokeDasharray="6 6" markerEnd="url(#sdf-arrow)" />;
-              })}
+              {shots.slice(1).map((s, i) => <line key={s.id} {...arrow(posOf(shots[i].id), posOf(s.id))} stroke="currentColor" strokeWidth={1.5} strokeDasharray="6 6" markerEnd="url(#sdf-arrow)" />)}
             </svg>
             {placed.map(({ shot, note, i, pos }) => (
               <div key={(shot ?? note)!.id} className="absolute" style={{ left: pos.x, top: pos.y, width: CARD, zIndex: grab?.id === (shot ?? note)!.id ? 2 : 1 }}>
@@ -393,22 +387,48 @@ function Canvas({ items, shots, scroller, zoom, setZoom, patch, onAddNote, onTid
   );
 }
 
-/** What people wrote on the shared page. The maker reads and clears them here. */
+/** What people wrote on the shared page. The maker reads, answers and clears them here. */
 function CommentsDialog({ comments, shots, shared, mutate, onClose }: { comments: Row[]; shots: Row[]; shared: boolean; mutate: Props["mutate"]; onClose: () => void }) {
   const a = useAction();
+  const [answering, setAnswering] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const remove = (id: string) => a.run(async () => { await api(`comments/${id}`, { method: "DELETE" }); await mutate(); });
+  const reply = (id: string) => a.run(async () => { await api(`comments/${id}/reply`, { body: { body: text } }); setText(""); setAnswering(null); await mutate(); });
+  const threads = comments.filter((c) => !c.parent_id);
   return (
     <Modal title="Comments" onClose={onClose} wide>
-      {comments.length === 0 && <p className="text-sm text-dim">{shared ? "No comments yet. People with the share link can leave them on any panel." : "No comments."}</p>}
+      {threads.length === 0 && <p className="text-sm text-dim">{shared ? "No comments yet. People with the share link can leave them on any panel." : "No comments."}</p>}
       <ul className="divide-y divide-line">
-        {comments.map((c) => {
+        {threads.map((c) => {
           const shot = shots.find((s) => s.id === c.shot_id);
           return (
-            <li key={c.id} className="flex gap-3 py-3 first:pt-0">
-              <div className="min-w-0 flex-1">
-                <div className="text-xs text-dim"><span className="font-semibold text-ink">{c.author}</span> · {shot ? `Shot ${String(shot.idx).padStart(2, "0")}` : "Whole board"} · {ago(c.created_at)}</div>
-                <p className="mt-1 whitespace-pre-wrap break-words text-sm">{c.body}</p>
+            <li key={c.id} data-thread className="py-3 first:pt-0">
+              <div className="flex gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs text-dim"><span className="font-semibold text-ink">{c.author}</span> · {shot ? `Shot ${String(shot.idx).padStart(2, "0")}` : "Whole board"} · {ago(c.created_at)}</div>
+                  <p className="mt-1 whitespace-pre-wrap break-words text-sm">{c.body}</p>
+                </div>
+                <Button small kind="ghost" disabled={a.busy} onClick={() => remove(c.id)}>Delete</Button>
               </div>
-              <Button small kind="ghost" disabled={a.busy} onClick={() => a.run(async () => { await api(`comments/${c.id}`, { method: "DELETE" }); await mutate(); })}>Delete</Button>
+              <ul className="ml-4 mt-2 grid gap-2 border-l border-line pl-3 empty:hidden">
+                {comments.filter((r) => r.parent_id === c.id).map((r) => (
+                  <li key={r.id} className="flex gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs text-dim"><span className="font-semibold text-ink">{r.author}</span>{r.from_maker && <span className="ml-1.5 rounded bg-accent/15 px-1 py-px text-[10px] font-semibold text-accent">Maker</span>} · {ago(r.created_at)}</div>
+                      <p className="mt-0.5 whitespace-pre-wrap break-words text-sm">{r.body}</p>
+                    </div>
+                    <Button small kind="ghost" disabled={a.busy} onClick={() => remove(r.id)}>Delete</Button>
+                  </li>
+                ))}
+              </ul>
+              {answering === c.id ? (
+                <form className="ml-4 mt-2 flex gap-2 pl-3" onSubmit={(e) => { e.preventDefault(); if (text.trim()) void reply(c.id); }}>
+                  <Input autoFocus value={text} maxLength={1000} onChange={(e) => setText(e.target.value)} placeholder={`Reply to ${c.author}`} aria-label={`Reply to ${c.author}`} />
+                  <Button kind="primary" type="submit" busy={a.busy} disabled={!text.trim()}>Reply</Button>
+                </form>
+              ) : (
+                <button className="mt-1.5 text-xs font-medium text-accent hover:underline" onClick={() => { setAnswering(c.id); setText(""); }}>Reply</button>
+              )}
             </li>
           );
         })}
