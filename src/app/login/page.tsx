@@ -4,7 +4,7 @@ import { api } from "@/lib/client";
 import { Button, ErrorNote, Field, Input, useAction } from "@/components/ui";
 
 export default function Login() {
-  // One form for both cases: the email decides whether the next step signs in or creates a studio.
+  // One form for both cases: email first, then a password, with creating a studio one link away on that step.
   const [step, setStep] = useState<"email" | "login" | "signup">("email");
   const [f, setF] = useState({ name: "", email: "", password: "" });
   const a = useAction();
@@ -12,8 +12,8 @@ export default function Login() {
     e.preventDefault();
     void a.run(async () => {
       if (step === "email") {
-        const r = await api<{ exists: boolean }>("auth/check", { body: { email: f.email } });
-        setStep(r.exists ? "login" : "signup");
+        // The password step is the same for every email, so the page never shows whether one has a studio.
+        setStep("login");
         return;
       }
       await api(`auth/${step}`, { body: f });
@@ -40,7 +40,6 @@ export default function Login() {
               </div>
               {step === "signup" && (
                 <>
-                  <p className="text-sm text-dim">No studio uses this email yet, so this creates one.</p>
                   <Field label="Your name">
                     <Input autoFocus value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoComplete="name" />
                   </Field>
@@ -56,6 +55,11 @@ export default function Login() {
             {step === "email" ? "Continue" : step === "login" ? "Sign in" : "Create studio"}
           </Button>
         </form>
+        {step !== "email" && (
+          <button data-region="switch" className="mt-5 text-sm text-dim hover:text-ink" onClick={() => { setStep(step === "login" ? "signup" : "login"); a.setError(""); }}>
+            {step === "login" ? "New here? Create a studio" : "Have an account? Sign in"}
+          </button>
+        )}
       </div>
     </main>
   );

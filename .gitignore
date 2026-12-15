@@ -41,3 +41,7 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 .data
+
+# local agent settings
+.claude/settings.local.json
+.impeccable/config.local.json

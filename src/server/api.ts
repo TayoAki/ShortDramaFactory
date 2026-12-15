@@ -441,12 +441,6 @@ export async function handle(req: Request, path: string[]): Promise<Response> {
       const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
       if (origin && host && new URL(origin).host !== host) return json({ error: "Cross-site request refused." }, 403);
     }
-    if (req.method === "POST" && route === "auth/check") {
-      const email = str(body.email, 200).trim().toLowerCase();
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: "Enter a valid email address." }, 400);
-      const found = await sql`select 1 from users where email = ${email}`;
-      return json({ exists: found.length > 0 });
-    }
     if (req.method === "POST" && route === "auth/signup") return await signup(str(body.email, 200), str(body.password, 200), str(body.name, 100)), json({});
     if (req.method === "POST" && route === "auth/login") return await login(str(body.email, 200), str(body.password, 200)), json({});
     if (req.method === "POST" && route === "auth/logout") return await logout(), json({});
