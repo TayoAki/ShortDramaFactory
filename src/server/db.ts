@@ -152,6 +152,27 @@ alter table jobs add column if not exists dismissed boolean not null default fal
 drop table if exists pending_signups;
 alter table shots add column if not exists guide text not null default '';
 alter table episodes add column if not exists share_token text unique;
+alter table shots add column if not exists pos_x real;
+alter table shots add column if not exists pos_y real;
+create table if not exists board_notes (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null references workspaces(id) on delete cascade,
+  episode_id uuid not null references episodes(id) on delete cascade,
+  after_shot_id uuid references shots(id) on delete set null,
+  body text not null default '',
+  pos_x real,
+  pos_y real,
+  created_at timestamptz not null default now()
+);
+create table if not exists board_comments (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null references workspaces(id) on delete cascade,
+  episode_id uuid not null references episodes(id) on delete cascade,
+  shot_id uuid references shots(id) on delete set null,
+  author text not null,
+  body text not null,
+  created_at timestamptz not null default now()
+);
 create table if not exists api_tokens (
   id uuid primary key default gen_random_uuid(),
   workspace_id uuid not null references workspaces(id) on delete cascade,

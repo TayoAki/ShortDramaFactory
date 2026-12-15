@@ -70,3 +70,9 @@ The schema is created on first start. For production, build the `Dockerfile`, mo
 ## Check before publishing
 
 Model licences and platform rules differ. Check each model's terms for commercial use in your country before you upload monetized episodes.
+
+## Storyboard extras
+
+- **Canvas layout**: on an episode's storyboard, switch from Grid to Canvas to place panels and notes anywhere. Positions never change the shot order.
+- **Picture library**: set `PEXELS_API_KEY` (free at pexels.com/api) to switch on stock-photo search in the picture dialog. Without it the tab explains how to switch it on.
+- **Comments**: people with an episode's share link can comment on a shot or the whole board. The maker reads and deletes them from the storyboard.

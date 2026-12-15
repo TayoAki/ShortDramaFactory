@@ -37,13 +37,27 @@ async function own(table: string, id: string, ws: string): Promise<Row> {
 
 async function addUploadedPicture(ws: string, shotId: string, file: File) {
   if (file.size > 12 * 1024 * 1024) throw new HttpError(400, `"${file.name}" is over 12 MB. Use a smaller picture.`);
-  const buf = Buffer.from(await file.arrayBuffer());
-  const mime = sniffMime(buf, "");
-  if (!mime.startsWith("image/")) throw new HttpError(400, `"${file.name}" is not a PNG, JPEG or WebP picture.`);
-  const assetId = await saveAsset(ws, "upload", buf, mime);
-  await sql`update takes set picked = false where shot_id = ${shotId} and kind = 'image'`;
-  await sql`insert into takes (workspace_id, shot_id, kind, status, asset_id, picked, model) values (${ws}, ${shotId}, 'image', 'done', ${assetId}, true, 'upload')`;
+  await addPicture(ws, shotId, Buffer.from(await file.arrayBuffer()), `"${file.name}"`, "upload");
 }
+/** Saves a picture or a clip as a finished, picked take, so later steps use it as the shot's frame or its moving shot. */
+async function addPicture(ws: string, shotId: string, buf: Buffer, name: string, source: string, kind: "image" | "video" = "image") {
+  const mime = sniffMime(buf, "");
+  if (kind === "image" && !mime.startsWith("image/")) throw new HttpError(400, `${name} is not a PNG, JPEG or WebP picture.`);
+  if (kind === "video" && mime !== "video/mp4") throw new HttpError(400, `${name} is not an MP4 or MOV video.`);
+  const assetId = await saveAsset(ws, "upload", buf, mime);
+  await sql`update takes set picked = false where shot_id = ${shotId} and kind = ${kind}`;
+  await sql`insert into takes (workspace_id, shot_id, kind, status, asset_id, picked, model) values (${ws}, ${shotId}, ${kind}, 'done', ${assetId}, true, ${source})`;
+}
+
+/** The stock picture library (Pexels). It is on only when the server has a key. */
+const PEXELS = () => process.env.PEXELS_API_KEY || "";
+async function pexels(path: string): Promise<Row> {
+  if (!PEXELS()) throw new HttpError(400, "The picture library is not switched on for this studio.");
+  const res = await fetch(`https://api.pexels.com/v1/${path}`, { headers: { Authorization: PEXELS() }, signal: AbortSignal.timeout(15000) }).catch(() => null);
+  if (!res?.ok) throw new HttpError(502, "The picture library did not answer. Try again in a moment.");
+  return res.json();
+}
+const num = (v: unknown) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Math.min(20000, Math.max(0, Math.round(Number(v)))));
 
 /** Starting structures for a storyboard: each panel gets a prompt for what it should show, a framing and a length. */
 export const TEMPLATES: { key: string; name: string; about: string; panels: [string, string, number][] }[] = [
@@ -323,6 +337,9 @@ const routes: [string, RegExp, Handler][] = [
       places: await sql`select id, name from memory_items where drama_id = ${episode.drama_id} and kind = 'place' order by created_at`,
       shots: await sql`select * from shots where episode_id = ${episode.id} order by idx`,
       templates: TEMPLATES.map(({ key, name, about, panels }) => ({ key, name, about, panels: panels.length })),
+      notes: await sql`select id, after_shot_id, body, pos_x, pos_y from board_notes where episode_id = ${episode.id} order by created_at`,
+      comments: await sql`select id, shot_id, author, body, created_at from board_comments where episode_id = ${episode.id} order by created_at`,
+      library: !!PEXELS(),
       takes: await sql`select t.id, t.shot_id, t.kind, t.status, t.asset_id, t.picked, t.note, t.direction, t.error, t.model, t.cost_cents::float, t.created_at
         from takes t join shots s on s.id = t.shot_id where s.episode_id = ${episode.id} order by t.created_at`,
       jobs: await sql`select id, type, label, status, progress, detail, shot_id from jobs where episode_id = ${episode.id} and status in ('queued','running') order by created_at`,
@@ -361,6 +378,51 @@ const routes: [string, RegExp, Handler][] = [
     const file = (await c.req.formData()).get("file");
     if (!(file instanceof File)) throw new HttpError(400, "Choose a picture to upload.");
     await addUploadedPicture(c.ws, shot.id, file);
+    return {};
+  }],
+  // A clip of the person's own becomes the shot's moving shot, so no video needs to be made for it.
+  ["POST", /^shots\/([^/]+)\/video$/, async (c) => {
+    const shot = await own("shots", c.p[0], c.ws);
+    const file = (await c.req.formData()).get("file");
+    if (!(file instanceof File)) throw new HttpError(400, "Choose a video to upload.");
+    if (file.size > 80 * 1024 * 1024) throw new HttpError(400, `"${file.name}" is over 80 MB. Use a shorter clip.`);
+    await addPicture(c.ws, shot.id, Buffer.from(await file.arrayBuffer()), `"${file.name}"`, "upload", "video");
+    return {};
+  }],
+  ["GET", /^library$/, async (c) => {
+    const q = str(c.url.searchParams.get("q"), 100).trim();
+    const data = await pexels(q ? `search?query=${encodeURIComponent(q)}&orientation=portrait&per_page=30` : "curated?per_page=30");
+    return { photos: (data.photos ?? []).map((p: Row) => ({ id: p.id, thumb: p.src?.medium, by: p.photographer, link: p.url, alt: p.alt || "" })) };
+  }],
+  // The picture is looked up by its number at the library, so the server only ever downloads from the library itself.
+  ["POST", /^shots\/([^/]+)\/library$/, async (c) => {
+    const shot = await own("shots", c.p[0], c.ws);
+    const photo = await pexels(`photos/${Math.floor(Number(c.body.photo)) || 0}`);
+    const src = String(photo.src?.portrait || photo.src?.large || "");
+    if (!src.startsWith("https://images.pexels.com/")) throw new HttpError(502, "The picture library did not answer. Try again in a moment.");
+    const res = await fetch(src, { signal: AbortSignal.timeout(30000) }).catch(() => null);
+    if (!res?.ok) throw new HttpError(502, "The picture could not be downloaded. Try again.");
+    await addPicture(c.ws, shot.id, Buffer.from(await res.arrayBuffer()), "That picture", "library");
+    if (!shot.picture && photo.alt) await sql`update shots set picture = ${str(photo.alt, 400)} where id = ${shot.id}`;
+    return {};
+  }],
+  ["POST", /^episodes\/([^/]+)\/notes$/, async (c) => {
+    const ep = await own("episodes", c.p[0], c.ws);
+    const after = uuid(c.body.after_shot_id);
+    const [last] = after ? [{ id: after }] : await sql`select id from shots where episode_id = ${ep.id} order by idx desc limit 1`;
+    const [r] = await sql`insert into board_notes (workspace_id, episode_id, after_shot_id, body, pos_x, pos_y)
+      values (${c.ws}, ${ep.id}, ${last?.id ?? null}, ${str(c.body.body, 1000)}, ${num(c.body.pos_x)}, ${num(c.body.pos_y)}) returning id`;
+    return { id: r.id };
+  }],
+  ["PATCH", /^notes\/([^/]+)$/, async (c) =>
+    patch("board_notes", c.p[0], c.ws, pick(c.body, { body: (v) => str(v, 1000), after_shot_id: uuid, pos_x: num, pos_y: num }))],
+  ["DELETE", /^notes\/([^/]+)$/, async (c) => sql`delete from board_notes where id = ${c.p[0]} and workspace_id = ${c.ws}`.then(() => ({}))],
+  ["DELETE", /^comments\/([^/]+)$/, async (c) => sql`delete from board_comments where id = ${c.p[0]} and workspace_id = ${c.ws}`.then(() => ({}))],
+  // Puts every panel and note back on the automatic layout.
+  ["POST", /^episodes\/([^/]+)\/tidy$/, async (c) => {
+    const ep = await own("episodes", c.p[0], c.ws);
+    await sql`update shots set pos_x = null, pos_y = null where episode_id = ${ep.id}`;
+    await sql`update board_notes set pos_x = null, pos_y = null where episode_id = ${ep.id}`;
     return {};
   }],
   ["POST", /^episodes\/([^/]+)\/storyboard$/, async (c) => {
@@ -412,7 +474,7 @@ const routes: [string, RegExp, Handler][] = [
     patch("shots", c.p[0], c.ws, pick(c.body, {
       framing: (v) => str(v, 100), picture: str, motion: str, line: (v) => str(v, 600), delivery: (v) => str(v, 300),
       seconds: (v) => Math.min(15, Math.max(2, Math.round(Number(v) || 5))), approved: Boolean,
-      place_id: uuid, speaker_id: uuid, character_ids: (v) => (Array.isArray(v) ? v.filter(uuid) : []),
+      place_id: uuid, speaker_id: uuid, character_ids: (v) => (Array.isArray(v) ? v.filter(uuid) : []), pos_x: num, pos_y: num,
     }))],
   ["DELETE", /^shots\/([^/]+)$/, async (c) => {
     const [s] = await sql`delete from shots where id = ${c.p[0]} and workspace_id = ${c.ws} returning episode_id, idx`;
@@ -543,21 +605,38 @@ async function serveAsset(req: Request, url: URL, id: string): Promise<Response>
   return new Response(Readable.toWeb(fs.createReadStream(file)) as ReadableStream, { headers: { ...headers, "Content-Length": String(size) } });
 }
 
-/** The view-only storyboard behind a secret link: the board as data, or one of its pictures. Nothing else is reachable through it. */
-async function sharedBoard(req: Request, url: URL, token: string, assetId?: string): Promise<Response> {
-  const [ep] = token.length >= 16 ? await sql`select e.id, e.number, e.title, e.synopsis, d.title as drama from episodes e join dramas d on d.id = e.drama_id where e.share_token = ${token}` : [];
+/** The shared storyboard behind a secret link: the board as data, one of its pictures, or a new comment. Nothing else is reachable through it. */
+async function sharedBoard(req: Request, token: string, rest: string[], body: Row): Promise<Response> {
+  const [ep] = token.length >= 16 ? await sql`select e.id, e.workspace_id, e.number, e.title, e.synopsis, d.title as drama from episodes e join dramas d on d.id = e.drama_id where e.share_token = ${token}` : [];
   if (!ep) return json({ error: "This link no longer works." }, 404);
   const shots = await sql`select s.id, s.idx, s.framing, s.seconds, s.picture, s.line, s.delivery, c.name as speaker,
       (select t.asset_id from takes t where t.shot_id = s.id and t.kind = 'image' and t.status = 'done' and t.asset_id is not null order by t.picked desc, t.created_at desc limit 1) as asset_id
     from shots s left join characters c on c.id = s.speaker_id where s.episode_id = ${ep.id} order by s.idx`;
-  if (assetId) {
-    if (!shots.some((s) => s.asset_id === assetId)) return json({ error: "Not found." }, 404);
+  if (req.method === "POST" && rest[0] === "comments" && rest.length === 1) {
+    const author = str(body.name, 60).trim(), text = str(body.body, 1000).trim();
+    if (!author) return json({ error: "Add your name so the maker knows who is commenting." }, 400);
+    if (!text) return json({ error: "Write a comment first." }, 400);
+    const [n] = await sql`select count(*)::int as n from board_comments where episode_id = ${ep.id}`;
+    if (n.n >= 300) return json({ error: "This board has reached its limit of 300 comments." }, 400);
+    const shot = shots.find((s) => s.idx === Number(body.shot));
+    await sql`insert into board_comments (workspace_id, episode_id, shot_id, author, body) values (${ep.workspace_id}, ${ep.id}, ${shot?.id ?? null}, ${author}, ${text})`;
+    return json({});
+  }
+  if (req.method !== "GET") return json({ error: "Not found." }, 404);
+  if (rest[0] === "asset") {
+    const assetId = rest[1];
+    if (!assetId || !shots.some((s) => s.asset_id === assetId)) return json({ error: "Not found." }, 404);
     const a = await getAsset(assetId);
     if (!a) return json({ error: "Not found." }, 404);
     return new Response(Readable.toWeb(fs.createReadStream(assetPath(a))) as ReadableStream, { headers: { "Content-Type": a.mime, "Cache-Control": "private, max-age=3600" } });
   }
+  if (rest.length) return json({ error: "Not found." }, 404);
+  const notes = await sql`select n.body, s.idx from board_notes n left join shots s on s.id = n.after_shot_id where n.episode_id = ${ep.id} and n.body <> '' order by n.created_at`;
+  const comments = await sql`select c.author, c.body, c.created_at, s.idx from board_comments c left join shots s on s.id = c.shot_id where c.episode_id = ${ep.id} order by c.created_at`;
   return json({ drama: ep.drama, number: ep.number, title: ep.title, synopsis: ep.synopsis,
-    shots: shots.map((s) => ({ number: s.idx, framing: s.framing, seconds: s.seconds, picture: s.picture, line: s.line, delivery: s.delivery, speaker: s.speaker, image: s.asset_id ? `/api/share/${token}/asset/${s.asset_id}` : null })) });
+    shots: shots.map((s) => ({ number: s.idx, framing: s.framing, seconds: s.seconds, picture: s.picture, line: s.line, delivery: s.delivery, speaker: s.speaker, image: s.asset_id ? `/api/share/${token}/asset/${s.asset_id}` : null })),
+    notes: notes.map((n) => ({ after: n.idx ?? 0, body: n.body })),
+    comments: comments.map((c) => ({ shot: c.idx ?? null, author: c.author, body: c.body, at: c.created_at })) });
 }
 
 export async function handle(req: Request, path: string[]): Promise<Response> {
@@ -569,7 +648,6 @@ export async function handle(req: Request, path: string[]): Promise<Response> {
     if (route === "health") return json({ ok: true });
     if (req.method === "GET" && path[0] === "assets" && path[1]) return serveAsset(req, url, path[1]);
     if (path[0] === "mcp") return handleMcp(req, path[1]);
-    if (req.method === "GET" && path[0] === "share" && path[1]) return sharedBoard(req, url, path[1], path[3]);
     if (req.method === "GET" && route === "auth/config") return json({ mail: mailConfigured() });
 
     const isJson = (req.headers.get("content-type") || "").includes("application/json");
@@ -580,6 +658,7 @@ export async function handle(req: Request, path: string[]): Promise<Response> {
       const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
       if (origin && host && new URL(origin).host !== host) return json({ error: "Cross-site request refused." }, 403);
     }
+    if (path[0] === "share" && path[1]) return sharedBoard(req, path[1], path.slice(2), body);
     if (req.method === "POST" && route === "auth/signup") return json(await signup(str(body.email, 200), str(body.password, 200), str(body.name, 100), publicBase() || url.origin));
     if (req.method === "POST" && route === "auth/verify") return await verifySignup(str(body.email, 200), str(body.code, 12)), json({});
     if (req.method === "POST" && route === "auth/forgot") return await forgotPassword(str(body.email, 200)), json({});
