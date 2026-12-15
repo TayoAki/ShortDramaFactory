@@ -28,6 +28,21 @@ Every step runs through OpenRouter with the studio's own key. Defaults, all chan
 
 Moving shots can also run on **MAGI-2 through fal** with a fal key. MAGI-2 makes the picture and the spoken line in one pass, so those shots need no separate voice or lip-sync take.
 
+## Working with it from an assistant (MCP)
+
+The app is also an MCP server, so Claude, ChatGPT or any tool that speaks MCP can plan dramas, queue runs and check progress.
+
+1. In the app, open Settings, then Connect, and create an access token.
+2. Point the assistant at `https://<your-app>/api/mcp`, sending the token as a Bearer header. For a tool that only takes an address, use `https://<your-app>/api/mcp/<token>`.
+
+In Claude Code:
+
+```bash
+claude mcp add --transport http short-drama-factory https://<your-app>/api/mcp --header "Authorization: Bearer <token>"
+```
+
+The tools cover dramas, cast, memory, episodes, shots, takes and status. A paid run only starts when the assistant passes the cost the person agreed to (`approved_cents`), and the monthly budget still applies. The server is in `src/server/mcp.ts`.
+
 ## Running it
 
 Needs Node 22, Postgres and ffmpeg.

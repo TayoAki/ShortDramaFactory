@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { api, money, refreshAll, useApi } from "@/lib/client";
+import { ago, api, money, refreshAll, useApi } from "@/lib/client";
 import { Button, Chip, ErrorNote, Input, Select, cx, useAction } from "@/components/ui";
 
 const STEPS: [string, string, string][] = [
@@ -17,7 +17,7 @@ export default function Settings() {
   return <Form data={data} mutate={mutate} />;
 }
 
-const TABS = ["Keys", "Studio", "Models"] as const;
+const TABS = ["Keys", "Studio", "Models", "Connect"] as const;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function Form({ data, mutate }: { data: any; mutate: () => Promise<unknown> }) {
@@ -119,7 +119,62 @@ function Form({ data, mutate }: { data: any; mutate: () => Promise<unknown> }) {
             {saveBar}
           </form>
         )}
+        {tab === "Connect" && <Connect />}
       </div>
+    </div>
+  );
+}
+
+/** Access tokens that let an assistant such as Claude or ChatGPT run the studio through its MCP address. */
+function Connect() {
+  const { data, mutate } = useApi<{ tokens: { id: string; name: string; created_at: string; last_used_at: string | null }[]; url: string }>("tokens");
+  const [name, setName] = useState("");
+  const [fresh, setFresh] = useState("");
+  const a = useAction();
+  if (!data) return <p className="text-sm text-dim">Loading…</p>;
+  const create = (e: React.FormEvent) => {
+    e.preventDefault();
+    void a.run(async () => { const r = await api<{ token: string }>("tokens", { body: { name } }); setFresh(r.token); setName(""); await mutate(); });
+  };
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl border border-line bg-panel p-4">
+        <div className="text-sm font-medium">Work with the studio from an assistant</div>
+        <p className="mt-0.5 text-xs text-dim">Claude, ChatGPT and other tools that speak MCP can plan dramas, queue runs and check progress here. An assistant must show you the cost and get your agreement before any paid run, and the monthly budget still applies.</p>
+        <div className="mt-3 text-xs text-dim">MCP address</div>
+        <code className="mt-1 block overflow-x-auto rounded-md border border-line bg-bg px-3 py-2 font-mono text-xs">{data.url}</code>
+        <p className="mt-2 text-xs text-dim">Send the token as a Bearer header. For a tool that only takes an address, add the token to the end: <span className="font-mono">{data.url}/your-token</span></p>
+      </div>
+
+      {fresh && (
+        <div role="status" className="rounded-xl border border-accent/40 bg-accent/10 p-4">
+          <div className="text-sm font-medium">Copy this token now. It is not shown again.</div>
+          <code className="mt-2 block overflow-x-auto rounded-md border border-line bg-bg px-3 py-2 font-mono text-xs">{fresh}</code>
+          <div className="mt-3 flex gap-2">
+            <Button small onClick={() => navigator.clipboard.writeText(fresh)}>Copy token</Button>
+            <Button small onClick={() => navigator.clipboard.writeText(`${data.url}/${fresh}`)}>Copy address with token</Button>
+            <Button small kind="ghost" onClick={() => setFresh("")}>Done</Button>
+          </div>
+        </div>
+      )}
+
+      <div className="divide-y divide-line rounded-xl border border-line bg-panel">
+        {data.tokens.length === 0 && <p className="px-4 py-3.5 text-sm text-dim">No access tokens yet.</p>}
+        {data.tokens.map((t) => (
+          <div key={t.id} className="flex items-center gap-3 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium">{t.name}</div>
+              <div className="text-xs text-dim">Created {ago(t.created_at)} · {t.last_used_at ? `last used ${ago(t.last_used_at)}` : "never used"}</div>
+            </div>
+            <Button small kind="danger" onClick={async () => { if (confirm(`Revoke "${t.name}"? Any assistant using it loses access at once.`)) { await api(`tokens/${t.id}`, { method: "DELETE" }); await mutate(); } }}>Revoke</Button>
+          </div>
+        ))}
+        <form onSubmit={create} className="flex flex-wrap gap-2 px-4 py-3">
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name, such as Claude on my laptop" aria-label="Token name" className="min-w-48 flex-1" />
+          <Button type="submit" kind="primary" busy={a.busy}>Create token</Button>
+        </form>
+      </div>
+      <ErrorNote>{a.error}</ErrorNote>
     </div>
   );
 }

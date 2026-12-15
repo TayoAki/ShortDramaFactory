@@ -150,6 +150,14 @@ alter table workspaces add column if not exists fal_key_enc text;
 alter table takes add column if not exists direction text not null default '';
 alter table jobs add column if not exists dismissed boolean not null default false;
 drop table if exists pending_signups;
+create table if not exists api_tokens (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null references workspaces(id) on delete cascade,
+  name text not null,
+  token_hash text unique not null,
+  created_at timestamptz not null default now(),
+  last_used_at timestamptz
+);
 create table if not exists email_codes (
   purpose text not null,
   email text not null,

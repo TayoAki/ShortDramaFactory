@@ -3,6 +3,8 @@ import { Readable } from "node:stream";
 import { sql, migrate } from "./db";
 import { currentUser, encrypt, forgotPassword, HttpError, login, logout, resetPassword, signup, verifySignup, type Me } from "./auth";
 import { mailConfigured } from "./mail";
+import crypto from "node:crypto";
+import { handleMcp } from "./mcp";
 import { DEFAULTS, FLAT_CENTS, apiKeyFor, getWorkspace, monthSpendCents, type Settings } from "./settings";
 import { checkBudget, enqueue, estimateVideoCents, startWorker, type NewJob } from "./jobs";
 import { assetPath, checkAssetSig, getAsset, publicBase, saveAsset, sniffMime } from "./storage";
@@ -373,6 +375,20 @@ const routes: [string, RegExp, Handler][] = [
     return { count: rows.length };
   }],
 
+  ["GET", /^tokens$/, async (c) => ({
+    tokens: await sql`select id, name, created_at, last_used_at from api_tokens where workspace_id = ${c.ws} order by created_at desc`,
+    url: `${publicBase() || c.url.origin}/api/mcp`,
+  })],
+  ["POST", /^tokens$/, async (c) => {
+    const [n] = await sql`select count(*)::int as n from api_tokens where workspace_id = ${c.ws}`;
+    if (n.n >= 10) throw new HttpError(400, "A studio can have ten access tokens. Revoke one first.");
+    // The token is shown once; only its hash is stored.
+    const token = `sdf_${crypto.randomBytes(24).toString("base64url")}`;
+    await sql`insert into api_tokens (workspace_id, name, token_hash) values (${c.ws}, ${str(c.body.name, 60).trim() || "Assistant"}, ${tokenHash(token)})`;
+    return { token };
+  }],
+  ["DELETE", /^tokens\/([^/]+)$/, async (c) => sql`delete from api_tokens where id = ${c.p[0]} and workspace_id = ${c.ws}`.then(() => ({}))],
+
   ["GET", /^settings$/, async (c) => {
     const w = await getWorkspace(c.ws);
     const models = (await or.videoModels())
@@ -402,6 +418,23 @@ const routes: [string, RegExp, Handler][] = [
     return {};
   }],
 ];
+
+export const tokenHash = (token: string) => crypto.createHash("sha256").update(token).digest("hex");
+
+/** Runs one of the routes above for a studio without a browser session. Used by the MCP server. */
+export async function callRoute(ws: string, method: string, path: string, body: Row = {}): Promise<unknown> {
+  const url = new URL(`http://internal/api/${path}`);
+  const route = url.pathname.replace(/^\/api\//, "");
+  for (const [m, re, fn] of routes) {
+    if (m !== method) continue;
+    const hit = re.exec(route);
+    if (!hit) continue;
+    const p = hit.slice(1);
+    if (p.some((x) => !uuid(x))) throw new HttpError(404, "Not found. Check the id.");
+    return fn({ req: new Request(url), url, me: { id: "", email: "", name: null, workspace_id: ws }, ws, p, body });
+  }
+  throw new HttpError(404, "Not found.");
+}
 
 const json = (data: unknown, status = 200) => Response.json(data ?? {}, { status });
 
@@ -442,6 +475,7 @@ export async function handle(req: Request, path: string[]): Promise<Response> {
     startWorker();
     if (route === "health") return json({ ok: true });
     if (req.method === "GET" && path[0] === "assets" && path[1]) return serveAsset(req, url, path[1]);
+    if (path[0] === "mcp") return handleMcp(req, path[1]);
     if (req.method === "GET" && route === "auth/config") return json({ mail: mailConfigured() });
 
     const isJson = (req.headers.get("content-type") || "").includes("application/json");
