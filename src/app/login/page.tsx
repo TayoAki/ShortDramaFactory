@@ -1,18 +1,22 @@
 "use client";
-import { use, useState } from "react";
+import { useState } from "react";
 import { api } from "@/lib/client";
-import { Button, ErrorNote, Field, Input, cx, useAction } from "@/components/ui";
+import { Button, ErrorNote, Field, Input, useAction } from "@/components/ui";
 
-export default function Login({ searchParams }: { searchParams: Promise<{ signin?: string }> }) {
-  // Someone who has signed in on this browser before is sent here with ?signin=1; a first visit opens on creating a studio.
-  const [mode, setMode] = useState<"login" | "signup">(use(searchParams).signin ? "login" : "signup");
+export default function Login() {
+  // One form for both cases: the email decides whether the next step signs in or creates a studio.
+  const [step, setStep] = useState<"email" | "login" | "signup">("email");
   const [f, setF] = useState({ name: "", email: "", password: "" });
   const a = useAction();
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     void a.run(async () => {
-      await api(`auth/${mode}`, { body: f });
-      window.localStorage.setItem("sdf_returning", "1");
+      if (step === "email") {
+        const r = await api<{ exists: boolean }>("auth/check", { body: { email: f.email } });
+        setStep(r.exists ? "login" : "signup");
+        return;
+      }
+      await api(`auth/${step}`, { body: f });
       window.location.href = "/";
     });
   };
@@ -23,28 +27,33 @@ export default function Login({ searchParams }: { searchParams: Promise<{ signin
         <img src="/icon.svg" alt="" className="mb-5 size-11" />
         <h1 className="text-2xl font-semibold tracking-tight">Short Drama Factory</h1>
         <p className="mt-1.5 text-sm text-dim">Plan a series, make every shot, and export finished vertical episodes from one control room.</p>
-        <div role="tablist" className="mt-7 grid grid-cols-2 border-b border-line">
-          {([["signup", "Create studio"], ["login", "Sign in"]] as const).map(([m, label]) => (
-            <button key={m} role="tab" aria-selected={mode === m} onClick={() => { setMode(m); a.setError(""); }} className={cx("-mb-px border-b-2 py-2.5 text-sm font-medium", mode === m ? "border-accent text-ink" : "border-transparent text-dim hover:text-ink")}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <form onSubmit={submit} className="mt-5 space-y-4">
-          {mode === "signup" && (
-            <Field label="Your name">
-              <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoComplete="name" />
+        <form onSubmit={submit} className="mt-7 space-y-4">
+          {step === "email" ? (
+            <Field label="Email" hint="Enter your email to sign in or create a studio.">
+              <Input type="email" required autoFocus value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} autoComplete="email" />
             </Field>
+          ) : (
+            <>
+              <div data-region="email-set" className="flex items-center gap-3 rounded-md border border-line bg-raised px-3 py-2 text-sm">
+                <span className="min-w-0 flex-1 truncate">{f.email}</span>
+                <button type="button" className="text-xs font-medium text-dim hover:text-ink" onClick={() => { setStep("email"); setF({ ...f, password: "" }); a.setError(""); }}>Change</button>
+              </div>
+              {step === "signup" && (
+                <>
+                  <p className="text-sm text-dim">No studio uses this email yet, so this creates one.</p>
+                  <Field label="Your name">
+                    <Input autoFocus value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoComplete="name" />
+                  </Field>
+                </>
+              )}
+              <Field label="Password" hint={step === "signup" ? "At least 8 characters." : undefined}>
+                <Input type="password" required autoFocus={step === "login"} minLength={step === "signup" ? 8 : undefined} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete={step === "signup" ? "new-password" : "current-password"} />
+              </Field>
+            </>
           )}
-          <Field label="Email">
-            <Input type="email" required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} autoComplete="email" />
-          </Field>
-          <Field label="Password" hint={mode === "signup" ? "At least 8 characters." : undefined}>
-            <Input type="password" required minLength={mode === "signup" ? 8 : undefined} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete={mode === "signup" ? "new-password" : "current-password"} />
-          </Field>
           <ErrorNote>{a.error}</ErrorNote>
           <Button kind="primary" type="submit" busy={a.busy} className="w-full">
-            {mode === "login" ? "Sign in" : "Create studio"}
+            {step === "email" ? "Continue" : step === "login" ? "Sign in" : "Create studio"}
           </Button>
         </form>
       </div>

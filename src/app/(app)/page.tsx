@@ -1,10 +1,11 @@
 "use client";
 import Link from "next/link";
+import { useState } from "react";
 import { api, money, refresh, useApi } from "@/lib/client";
-import { Bar, Button, Chip, Empty } from "@/components/ui";
+import { Bar, Button, Chip, Empty, Select } from "@/components/ui";
 import { GettingStarted } from "@/components/getting-started";
 
-type Job = { id: string; label: string; status: string; progress: number; detail: string; est_cents: number; cost_cents: number; error: string | null; finished_at: string; started_at: string | null; episode_id: string | null; drama_id: string | null };
+type Job = { id: string; label: string; status: string; progress: number; detail: string; est_cents: number; cost_cents: number; error: string | null; finished_at: string; started_at: string | null; episode_id: string | null; drama_id: string | null; number?: number | null; drama?: string | null };
 
 const link = (j: Job) => (j.episode_id && j.drama_id ? `/dramas/${j.drama_id}/episodes/${j.episode_id}` : j.drama_id ? `/dramas/${j.drama_id}` : null);
 const ago = (iso: string) => {
@@ -14,11 +15,14 @@ const ago = (iso: string) => {
 
 export default function Monitor() {
   const { data } = useApi("monitor", 2500);
+  const [status, setStatus] = useState("all");
   if (!data) return <p className="text-sm text-dim">Loading the control room…</p>;
   const running: Job[] = data.active.filter((j: Job) => j.status === "running");
   const queued: Job[] = data.active.filter((j: Job) => j.status === "queued");
   const queuedCost = queued.reduce((a, j) => a + j.est_cents, 0);
   const used = data.spent + data.pending;
+  const count = (s: string) => data.recent.filter((j: Job) => j.status === s).length;
+  const shownRecent: Job[] = status === "all" ? data.recent : data.recent.filter((j: Job) => j.status === status);
   const act = async (path: string) => { await api(path, { method: "POST" }); await refresh("monitor"); };
 
   return (
@@ -125,13 +129,25 @@ export default function Monitor() {
         </section>
       )}
 
-      <section>
-        <h2 className="mb-3 text-sm font-semibold">Recent</h2>
+      <section data-region="recent">
+        <div data-region="recent-head" className="mb-3 flex items-center gap-3">
+          <h2 className="text-sm font-semibold">Recent</h2>
+          {data.recent.length > 0 && (
+            <Select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)} className="ml-auto !h-8 !w-auto !py-0 text-xs">
+              <option value="all">All statuses ({data.recent.length})</option>
+              <option value="done">Done ({count("done")})</option>
+              <option value="failed">Failed ({count("failed")})</option>
+              <option value="canceled">Stopped ({count("canceled")})</option>
+            </Select>
+          )}
+        </div>
         {data.recent.length === 0 ? (
           <p className="text-sm text-dim">Finished and failed jobs will be listed here.</p>
+        ) : shownRecent.length === 0 ? (
+          <p className="text-sm text-dim">No recent job has this status.</p>
         ) : (
           <ul className="divide-y divide-line rounded-xl border border-line bg-panel">
-            {data.recent.map((j: Job) => (
+            {shownRecent.map((j: Job) => (
               <li key={j.id} className="px-4 py-2.5">
                 <div className="flex items-center gap-3">
                   <JobName j={j} />
@@ -151,7 +167,13 @@ export default function Monitor() {
 
 function JobName({ j }: { j: Job }) {
   const href = link(j);
-  return href ? <Link href={href} className="truncate text-sm font-medium hover:text-accent">{j.label}</Link> : <span className="truncate text-sm font-medium">{j.label}</span>;
+  const where = j.drama ? `${j.drama}${j.number ? ` · Episode ${j.number}` : ""}` : "";
+  return (
+    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+      {href ? <Link href={href} className="truncate text-sm font-medium hover:text-accent">{j.label}</Link> : <span className="truncate text-sm font-medium">{j.label}</span>}
+      {where && <span className="truncate text-xs text-dim">{where}</span>}
+    </span>
+  );
 }
 
 function Stat({ label, value, sub, bad }: { label: string; value: string; sub?: string; bad?: boolean }) {

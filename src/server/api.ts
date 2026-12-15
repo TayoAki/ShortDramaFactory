@@ -143,10 +143,12 @@ const routes: [string, RegExp, Handler][] = [
   }],
 
   ["GET", /^monitor$/, async (c) => {
-    const active = await sql`select id, type, label, status, progress, detail, est_cents::float, created_at, started_at, episode_id, drama_id
-      from jobs where workspace_id = ${c.ws} and status in ('queued','running') order by status desc, created_at limit 200`;
-    const recent = await sql`select id, type, label, status, error, cost_cents::float, finished_at, episode_id, drama_id
-      from jobs where workspace_id = ${c.ws} and (status in ('done','canceled') or (status = 'failed' and dismissed)) order by finished_at desc nulls last limit 40`;
+    const active = await sql`select j.id, j.type, j.label, j.status, j.progress, j.detail, j.est_cents::float, j.created_at, j.started_at, j.episode_id, j.drama_id, e.number, d.title as drama
+      from jobs j left join episodes e on e.id = j.episode_id left join dramas d on d.id = j.drama_id
+      where j.workspace_id = ${c.ws} and j.status in ('queued','running') order by j.status desc, j.created_at limit 200`;
+    const recent = await sql`select j.id, j.type, j.label, j.status, j.error, j.cost_cents::float, j.finished_at, j.episode_id, j.drama_id, e.number, d.title as drama
+      from jobs j left join episodes e on e.id = j.episode_id left join dramas d on d.id = j.drama_id
+      where j.workspace_id = ${c.ws} and (j.status in ('done','canceled') or (j.status = 'failed' and j.dismissed)) order by j.finished_at desc nulls last limit 60`;
     // Failures stay at the top of the Monitor until the person dismisses them.
     const failed = await sql`select j.id, j.label, j.error, j.finished_at, j.episode_id, j.drama_id, e.number, e.title, d.title as drama
       from jobs j left join episodes e on e.id = j.episode_id left join dramas d on d.id = j.drama_id
@@ -438,6 +440,12 @@ export async function handle(req: Request, path: string[]): Promise<Response> {
       const origin = req.headers.get("origin");
       const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
       if (origin && host && new URL(origin).host !== host) return json({ error: "Cross-site request refused." }, 403);
+    }
+    if (req.method === "POST" && route === "auth/check") {
+      const email = str(body.email, 200).trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: "Enter a valid email address." }, 400);
+      const found = await sql`select 1 from users where email = ${email}`;
+      return json({ exists: found.length > 0 });
     }
     if (req.method === "POST" && route === "auth/signup") return await signup(str(body.email, 200), str(body.password, 200), str(body.name, 100)), json({});
     if (req.method === "POST" && route === "auth/login") return await login(str(body.email, 200), str(body.password, 200)), json({});

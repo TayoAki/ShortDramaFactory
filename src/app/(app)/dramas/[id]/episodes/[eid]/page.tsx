@@ -137,7 +137,7 @@ export default function EpisodePage({ params }: { params: Promise<{ id: string; 
           </Empty>
         </div>
       ) : (
-        <div className="mt-6 grid gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+        <div className="mt-6 grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
           <section>
             <div className="mb-2 flex items-center gap-2">
               <h2 className="text-sm font-semibold">Shot list</h2>
@@ -149,7 +149,7 @@ export default function EpisodePage({ params }: { params: Promise<{ id: string; 
               {shots.map((s) => <ShotRow key={s.id} s={s} takes={byShot[s.id] ?? []} characters={data.characters} active={shot?.id === s.id} onClick={() => setSel(s.id)} />)}
             </ul>
           </section>
-          {shot && <ShotPlan key={shot.id} shot={shot} takes={byShot[shot.id] ?? []} data={data} patch={patch} mutate={mutate} run={run} busy={(k) => data.jobs.some((j: Row) => j.shot_id === shot.id && j.type === `shot_${k}`)} />}
+          {shot && <ShotPlan key={shot.id} shot={shot} shots={shots} onSelect={setSel} takes={byShot[shot.id] ?? []} data={data} patch={patch} mutate={mutate} run={run} busy={(k) => data.jobs.some((j: Row) => j.shot_id === shot.id && j.type === `shot_${k}`)} />}
         </div>
       )}
 
@@ -234,20 +234,26 @@ function ShotRow({ s, takes, characters, active, onClick }: { s: Row; takes: Row
   );
 }
 
-function ShotPlan({ shot, takes, data, patch, mutate, run, busy }: { shot: Row; takes: Row[]; data: Row; patch: (path: string, body: Row) => Promise<boolean>; mutate: () => Promise<unknown>; run: (title: string, body: Row, note?: string) => void; busy: (k: string) => boolean }) {
+function ShotPlan({ shot, shots, onSelect, takes, data, patch, mutate, run, busy }: { shot: Row; shots: Row[]; onSelect: (id: string) => void; takes: Row[]; data: Row; patch: (path: string, body: Row) => Promise<boolean>; mutate: () => Promise<unknown>; run: (title: string, body: Row, note?: string) => void; busy: (k: string) => boolean }) {
   const p = (body: Row) => patch(`shots/${shot.id}`, body);
   const [moods, setMoods] = useState("");
   // An approved shot opens on its pictures; a draft opens on the plan, which is what still needs work.
   const [tab, setTab] = useState<string>(shot.approved ? "image" : "plan");
   const ids: string[] = shot.character_ids;
   const one = { shotIds: [shot.id] };
+  const at = shots.findIndex((s) => s.id === shot.id);
   const shown = KINDS.filter(([kind]) => !((kind === "voice" || kind === "lipsync") && !shot.line && !takes.some((t) => t.kind === kind)));
   const list = takes.filter((t) => t.kind === tab);
   const finished = (kind: string) => takes.filter((t) => t.kind === kind && t.status === "done").length;
   return (
     <section data-region="shot" className="min-w-0 rounded-xl border border-line bg-panel">
-      <div className="flex items-center gap-2 px-4 pt-4">
-        <h2 className="text-sm font-semibold">Shot {shot.idx} plan</h2>
+      <div className="flex flex-wrap items-center gap-2 px-4 pt-4">
+        <h2 className="whitespace-nowrap text-sm font-semibold">Shot {shot.idx} plan</h2>
+        <div data-region="shot-nav" className="flex items-center gap-1">
+          <Button small kind="ghost" aria-label="Previous shot" disabled={at <= 0} onClick={() => onSelect(shots[at - 1].id)}>‹</Button>
+          <span className="whitespace-nowrap font-mono text-xs text-dim">{at + 1} / {shots.length}</span>
+          <Button small kind="ghost" aria-label="Next shot" disabled={at >= shots.length - 1} onClick={() => onSelect(shots[at + 1].id)}>›</Button>
+        </div>
         <Button small kind="danger" className="ml-auto" onClick={async () => { if (confirm(`Delete shot ${shot.idx} and its takes?`)) { await api(`shots/${shot.id}`, { method: "DELETE" }); await mutate(); } }}>Delete</Button>
         <Button small kind={shot.approved ? "plain" : "primary"} onClick={() => p({ approved: !shot.approved })}>{shot.approved ? "Approved ✓" : "Approve"}</Button>
       </div>
