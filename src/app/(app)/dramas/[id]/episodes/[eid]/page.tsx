@@ -40,6 +40,16 @@ export default function EpisodePage({ params }: { params: Promise<{ id: string; 
   const approved = shots.filter((s) => s.approved).length;
   const noted = (data.takes as Row[]).filter((t) => t.note && t.status === "done").length;
   const total = shots.reduce((n, s) => n + s.seconds, 0);
+  // What each stage has covered: a stage counts the approved shots it applies to and how many of them have a finished take.
+  const has = (s: Row, kind: string) => (byShot[s.id] ?? []).some((t) => t.kind === kind && t.status === "done");
+  const ok = shots.filter((s) => s.approved);
+  const spoken = ok.filter((s) => s.line);
+  const closeups = spoken.filter((s) => /close/i.test(s.framing));
+  const making = (kind: string) => data.jobs.some((j: Row) => j.type === `shot_${kind}`);
+  const tally = (kind: string, list: Row[], none = "No approved shots") => {
+    const n = list.filter((s) => has(s, kind)).length;
+    return { done: list.length > 0 && n === list.length, skip: ok.length > 0 && list.length === 0, status: list.length ? `${n} of ${list.length} shots` : none };
+  };
   const patch = (path: string, body: Row) => a.run(async () => { await api(path, { method: "PATCH", body }); await mutate(); });
   const run = (title: string, body: Row, note?: string) => setAsk({ title, body, note });
 
@@ -66,23 +76,32 @@ export default function EpisodePage({ params }: { params: Promise<{ id: string; 
         <Field label="Brief for the writer">
           <AutoText rows={2} value={ep.brief} onSave={(v) => patch(key, { brief: v })} placeholder="75 seconds, two people, one room and one surprise." />
         </Field>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button kind={shots.length ? "plain" : "primary"} busy={writing} onClick={() => run(shots.length ? "Rewrite the episode" : "Write the episode", { action: "write" }, shots.length ? "This replaces the current shot list and deletes its takes." : undefined)}>
-            {writing ? "Writing" : shots.length ? "Rewrite with AI" : "Write with AI"}
-          </Button>
-          <span className="mx-1 hidden h-5 w-px bg-line sm:block" />
-          <Button disabled={!approved} onClick={() => run("Make pictures", { action: "images", takes: 2 }, "Two versions for every approved shot that has no picture yet.")}>Pictures</Button>
-          <Button disabled={!approved} onClick={() => run("Queue videos", { action: "videos", takes: 2 }, "Two takes for every approved shot that has a picture and no video yet. Leave it running and pick takes when it is done.")}>Videos</Button>
-          <Button disabled={!approved} onClick={() => run("Record voices", { action: "voices" }, "One take for every approved shot with a line and no voice yet.")}>Voices</Button>
-          <Button disabled={!approved} onClick={() => run("Lip-sync the close-ups", { action: "lipsync" }, "Every approved close-up that has a line, a picture and a voice take.")}>Lip-sync</Button>
+        <Stages
+          stages={[
+            { key: "write", label: writing ? "Writing" : shots.length ? "Rewrite with AI" : "Write with AI", busy: writing, done: shots.length > 0, status: shots.length ? `${shots.length} shots, ${approved} approved` : "No shots yet",
+              run: () => run(shots.length ? "Rewrite the episode" : "Write the episode", { action: "write" }, shots.length ? "This replaces the current shot list and deletes its takes." : undefined) },
+            { key: "images", label: "Pictures", busy: making("image"), ...tally("image", ok), blocked: !shots.length ? "Write the episode first" : !approved ? "Approve shots first" : "",
+              about: "Two versions for every approved shot that has no picture yet.",
+              run: () => run("Make pictures", { action: "images", takes: 2 }, "Two versions for every approved shot that has no picture yet.") },
+            { key: "videos", label: "Videos", busy: making("video"), ...tally("video", ok), blocked: !approved ? "Approve shots first" : !ok.some((s) => has(s, "image")) ? "Needs pictures" : "",
+              about: "Two takes for every approved shot that has a picture and no video yet. Leave it running and pick takes when it is done.",
+              run: () => run("Queue videos", { action: "videos", takes: 2 }, "Two takes for every approved shot that has a picture and no video yet. Leave it running and pick takes when it is done.") },
+            { key: "voices", label: "Voices", busy: making("voice"), ...tally("voice", spoken, "No lines to record"), blocked: !approved ? "Approve shots first" : "",
+              about: "One take for every approved shot with a line and no voice yet.",
+              run: () => run("Record voices", { action: "voices" }, "One take for every approved shot with a line and no voice yet.") },
+            { key: "lipsync", label: "Lip-sync", busy: making("lipsync"), ...tally("lipsync", closeups, "No close-ups with a line"), blocked: !approved ? "Approve shots first" : closeups.length && !closeups.some((s) => has(s, "voice")) ? "Needs voices" : "",
+              about: "Every approved close-up that has a line, a picture and a voice take.",
+              run: () => run("Lip-sync the close-ups", { action: "lipsync" }, "Every approved close-up that has a line, a picture and a voice take.") },
+            { key: "music", label: ep.music_asset_id ? "Remake music" : "Music", busy: scoring, done: !!ep.music_asset_id, status: ep.music_asset_id ? "Made" : "Not made yet",
+              run: () => run("Make the music", { action: "music" }) },
+            { key: "export", label: exporting ? "Exporting" : "Export", busy: !!exporting, done: !!ep.final_asset_id, status: ep.final_asset_id ? "Exported" : "Not exported yet", blocked: !shots.length ? "Write the episode first" : "",
+              about: "Cuts the picked takes together at 1080 × 1920 with captions and music. Shots without a video use their picture.",
+              run: () => run("Export the episode", { action: "export" }, "Cuts the picked takes together at 1080 × 1920 with captions and music. Shots without a video use their picture.") },
+          ]}
+        >
           <Button disabled={!noted} onClick={() => run("Redo takes with a note", { action: "redo" }, "Each noted take is made again with your note as direction.")}>Redo noted{noted ? ` (${noted})` : ""}</Button>
-          <span className="mx-1 hidden h-5 w-px bg-line sm:block" />
-          <Button busy={scoring} onClick={() => run("Make the music", { action: "music" })}>{ep.music_asset_id ? "Remake music" : "Music"}</Button>
-          <Button kind="primary" busy={!!exporting} disabled={!shots.length} onClick={() => run("Export the episode", { action: "export" }, "Cuts the picked takes together at 1080 × 1920 with captions and music. Shots without a video use their picture.")}>
-            {exporting ? "Exporting" : "Export"}
-          </Button>
-          <Button kind="ghost" className="ml-auto" onClick={async () => { if (confirm("Delete this episode and all its takes?")) { await api(key, { method: "DELETE" }); router.push(`/dramas/${id}`); } }}>Delete episode</Button>
-        </div>
+          <Button kind="ghost" onClick={async () => { if (confirm("Delete this episode and all its takes?")) { await api(key, { method: "DELETE" }); router.push(`/dramas/${id}`); } }}>Delete episode</Button>
+        </Stages>
         {exporting && <Bar value={exporting.progress} />}
         {data.lastError && <ErrorNote>{data.lastError.label} failed: {data.lastError.error}</ErrorNote>}
         <ErrorNote>{a.error}</ErrorNote>
@@ -135,6 +154,52 @@ export default function EpisodePage({ params }: { params: Promise<{ id: string; 
       )}
 
       {ask && <SpendDialog episode={eid} ask={ask} onClose={() => setAsk(null)} onDone={() => mutate()} />}
+    </div>
+  );
+}
+
+type Stage = { key: string; label: string; status: string; done: boolean; skip?: boolean; busy?: boolean; blocked?: string; about?: string; run: () => void };
+
+/** The episode's steps in the order they are done. The first unfinished step leads; a step that cannot run yet says what it waits for. */
+function Stages({ stages, children }: { stages: Stage[]; children: React.ReactNode }) {
+  const next = stages.find((s) => !s.done && !s.skip);
+  return (
+    <div data-region="stages">
+      <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
+        {stages.map((s, i) => {
+          const lead = s === next && !s.blocked;
+          return (
+            <li key={s.key}>
+              <button
+                onClick={s.run}
+                disabled={!!s.blocked || s.busy}
+                aria-current={lead ? "step" : undefined}
+                className={cx(
+                  "flex h-full w-full flex-col gap-1.5 rounded-lg border p-3 text-left transition-colors disabled:cursor-not-allowed",
+                  lead ? "border-accent bg-accent/10" : "border-line bg-raised enabled:hover:border-dim",
+                  s.blocked && "opacity-60",
+                )}
+              >
+                <span className="flex items-center gap-2">
+                  {s.done ? (
+                    <span aria-label="Done" className="grid size-5 shrink-0 place-items-center rounded-full bg-good/15 text-xs text-good">✓</span>
+                  ) : (
+                    <span aria-hidden className={cx("grid size-5 shrink-0 place-items-center rounded-full border font-mono text-[11px]", lead ? "border-accent bg-accent text-accent-ink" : "border-line text-dim")}>{i + 1}</span>
+                  )}
+                  <span className="truncate text-sm font-medium">{s.label}</span>
+                </span>
+                <span className={cx("text-xs", s.busy ? "text-accent" : "text-dim")}>{s.busy ? "Making…" : s.blocked || s.status}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <p className="min-w-0 flex-1 basis-64 text-sm text-dim">
+          {next ? <><span className="font-medium text-ink">Next: {next.label}.</span> {next.blocked ? `${next.blocked}.` : next.about}</> : "Every step is done. Change a pick or a note and export again."}
+        </p>
+        {children}
+      </div>
     </div>
   );
 }
