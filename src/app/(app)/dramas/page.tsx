@@ -2,10 +2,10 @@
 import Link from "next/link";
 import { useState } from "react";
 import { asset, useApi } from "@/lib/client";
-import { Button, Empty } from "@/components/ui";
+import { Bar, Button, Empty } from "@/components/ui";
 import { NewDrama } from "@/components/new-drama";
 
-type Drama = { id: string; title: string; logline: string; episodes: number; characters: number; cover: string | null };
+type Drama = { id: string; title: string; logline: string; episodes: number; exported: number; characters: number; cover: string | null; next: { id: string; number: number; title: string } | null };
 
 export default function Dramas() {
   const { data } = useApi("dramas");
@@ -26,17 +26,30 @@ export default function Dramas() {
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {data.dramas.map((d: Drama) => (
-            <Link key={d.id} href={`/dramas/${d.id}`} className="group overflow-hidden rounded-xl border border-line bg-panel hover:border-accent">
+            <article key={d.id} data-region="drama-card" className="group relative flex flex-col overflow-hidden rounded-xl border border-line bg-panel hover:border-accent">
               <div className="aspect-[16/9] bg-raised">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 {d.cover && <img src={asset(d.cover)} alt="" className="size-full object-cover" />}
               </div>
-              <div className="p-4">
-                <div className="font-semibold group-hover:text-accent">{d.title}</div>
+              <div className="flex flex-1 flex-col p-4">
+                {/* The title link covers the whole card; the continue button sits above it. */}
+                <Link href={`/dramas/${d.id}`} className="font-semibold after:absolute after:inset-0 group-hover:text-accent">{d.title}</Link>
                 <p className="mt-1 line-clamp-2 min-h-10 text-sm text-dim">{d.logline || "No story line yet."}</p>
                 <div className="mt-3 text-xs text-dim">{d.episodes} {d.episodes === 1 ? "episode" : "episodes"} · {d.characters} in the cast</div>
+                {d.episodes > 0 && (
+                  <div data-region="drama-progress" className="mt-3">
+                    <Bar value={d.exported / d.episodes} />
+                    <div className="mt-1.5 text-xs text-dim">{d.exported} of {d.episodes} exported</div>
+                  </div>
+                )}
+                {d.next && (
+                  <Link data-region="drama-continue" href={`/dramas/${d.id}/episodes/${d.next.id}`} className="relative z-10 mt-3 flex items-center gap-3 rounded-md border border-line bg-raised px-3 py-2 hover:border-dim">
+                    <span className="min-w-0 flex-1 truncate text-sm">Episode {d.next.number} · {d.next.title}</span>
+                    <span className="text-xs font-medium text-accent">Continue</span>
+                  </Link>
+                )}
               </div>
-            </Link>
+            </article>
           ))}
         </div>
       )}

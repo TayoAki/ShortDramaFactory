@@ -180,12 +180,17 @@ const routes: [string, RegExp, Handler][] = [
     return { active, recent, counts, toPick, failed, setup, budget: w.monthly_budget_cents, ...(await monthSpendCents(c.ws)) };
   }],
 
-  ["GET", /^dramas$/, async (c) => ({
-    dramas: await sql`select d.*, (select count(*)::int from episodes e where e.drama_id = d.id) as episodes,
+  ["GET", /^dramas$/, async (c) => {
+    const dramas = await sql`select d.*, (select count(*)::int from episodes e where e.drama_id = d.id) as episodes,
+        (select count(*)::int from episodes e where e.drama_id = d.id and e.final_asset_id is not null) as exported,
         (select count(*)::int from characters ch where ch.drama_id = d.id) as characters,
         (select ch.sheet_asset_id from characters ch where ch.drama_id = d.id and ch.sheet_asset_id is not null order by ch.created_at limit 1) as cover
-      from dramas d where workspace_id = ${c.ws} order by created_at desc`,
-  })],
+      from dramas d where workspace_id = ${c.ws} order by created_at desc`;
+    // The episode to pick up: the earliest one not exported yet, otherwise the latest one.
+    const next = await sql`select distinct on (drama_id) drama_id, id, number, title from episodes
+      where workspace_id = ${c.ws} order by drama_id, (final_asset_id is not null), case when final_asset_id is null then number else -number end`;
+    return { dramas: dramas.map((d) => ({ ...d, next: next.find((n) => n.drama_id === d.id) ?? null })) };
+  }],
   ["POST", /^dramas$/, async (c) => {
     if (!str(c.body.title).trim()) throw new HttpError(400, "Give the drama a title.");
     const [d] = await sql`insert into dramas (workspace_id, title, logline, look) values (${c.ws}, ${str(c.body.title, 200)}, ${str(c.body.logline)}, ${str(c.body.look)}) returning id`;
