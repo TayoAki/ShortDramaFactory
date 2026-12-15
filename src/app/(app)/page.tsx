@@ -12,6 +12,7 @@ export default function Monitor() {
   const { data } = useApi("monitor", 2500);
   const [status, setStatus] = useState("all");
   if (!data) return <p className="text-sm text-dim">Loading the control room…</p>;
+  const news: { episode_id: string; drama_id: string; number: number; drama: string; count: number; at: string; author: string; body: string }[] = data.comments ?? [];
   const running: Job[] = data.active.filter((j: Job) => j.status === "running");
   const queued: Job[] = data.active.filter((j: Job) => j.status === "queued");
   const queuedCost = queued.reduce((a, j) => a + j.est_cents, 0);
@@ -41,11 +42,11 @@ export default function Monitor() {
         </div>
       </section>
 
-      {(data.failed.length > 0 || data.toPick.length > 0) && (
+      {(data.failed.length > 0 || data.toPick.length > 0 || news.length > 0) && (
         <section data-region="needs-you" className="rounded-xl border border-line bg-panel p-4">
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-semibold">Needs you</h2>
-            <Chip tone={data.failed.length ? "bad" : "accent"}>{data.failed.length + data.toPick.length}</Chip>
+            <Chip tone={data.failed.length ? "bad" : "accent"}>{data.failed.length + data.toPick.length + news.length}</Chip>
           </div>
           {data.failed.length > 0 && (
             <div data-region="failed" className="mt-3">
@@ -63,6 +64,26 @@ export default function Monitor() {
                     </div>
                     {link(j) && <Link href={link(j)!} className="inline-flex h-7 items-center rounded-md border border-line bg-raised px-2.5 text-xs font-medium hover:border-dim">{j.episode_id ? "Open episode" : "Open drama"}</Link>}
                     <Button small kind="ghost" onClick={() => act(`jobs/${j.id}/dismiss`)}>Dismiss</Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {news.length > 0 && (
+            <div data-region="new-comments" className="mt-3">
+              <h3 className="mb-2 text-xs font-medium text-dim">New comments</h3>
+              <ul className="divide-y divide-line rounded-lg border border-line bg-bg">
+                {news.map((n) => (
+                  <li key={n.episode_id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
+                    <div className="min-w-0 flex-1 basis-72">
+                      <div className="flex flex-wrap items-baseline gap-x-2">
+                        <span className="text-sm font-medium">{n.count === 1 ? `${n.author} commented` : `${n.count} new comments`}</span>
+                        <span className="text-xs text-dim">{n.drama} · Episode {n.number}</span>
+                        <span className="text-xs text-dim">{ago(n.at)}</span>
+                      </div>
+                      <p className="mt-0.5 truncate text-sm text-dim">{n.count > 1 ? `${n.author}: ` : ""}{n.body}</p>
+                    </div>
+                    <Link href={`/dramas/${n.drama_id}/episodes/${n.episode_id}?comments`} className="inline-flex h-7 items-center rounded-md border border-line bg-raised px-2.5 text-xs font-medium hover:border-dim">Read and reply</Link>
                   </li>
                 ))}
               </ul>

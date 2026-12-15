@@ -6,7 +6,7 @@ import { Button, ErrorNote, Input, Select, cx, useAction } from "@/components/ui
 
 type Shot = { number: number; framing: string; seconds: number; picture: string; line: string; delivery: string; speaker: string | null; image: string | null; x: number | null; y: number | null };
 type Note = { after: number; body: string; x: number | null; y: number | null };
-type Comment = { id: string; parent: string | null; maker: boolean; shot: number | null; author: string; body: string; at: string };
+type Comment = { id: string; parent: string | null; maker: boolean; done: boolean; shot: number | null; author: string; body: string; at: string };
 type Board = { drama: string; number: number; title: string; synopsis: string; shots: Shot[]; notes: Note[]; comments: Comment[] };
 const two = (n: number) => String(n).padStart(2, "0");
 
@@ -23,7 +23,7 @@ export default function SharedBoard({ params }: { params: Promise<{ token: strin
   // The maker laid this board out by hand if anything has a place of its own; then the canvas is what they meant people to see.
   const arranged = [...data.shots, ...data.notes].some((i) => i.x != null);
   const layout = chosen ?? (arranged ? "Canvas" : "Grid");
-  const count = (n: number) => data.comments.filter((c) => c.shot === n && !c.parent).length;
+  const count = (n: number) => data.comments.filter((c) => c.shot === n && !c.parent && !c.done).length;
   const onComment = (n: number) => { setAbout(String(n)); box.current?.focus(); box.current?.scrollIntoView({ block: "center", behavior: "smooth" }); };
   const panel = (s: Shot, clamp?: boolean) => (
     <>
@@ -129,30 +129,38 @@ function Comments({ token, data, about, setAbout, box, mutate }: { token: string
     setTo(null);
     await mutate();
   });
-  const threads = data.comments.filter((c) => !c.parent);
+  const roots = data.comments.filter((c) => !c.parent);
+  const threads = roots.filter((c) => !c.done), done = roots.filter((c) => c.done);
   const who = (c: Comment) => <><span className="font-semibold text-ink">{c.author}</span>{c.maker && <span className="ml-1.5 rounded bg-accent/15 px-1 py-px text-[10px] font-semibold text-accent">Maker</span>}</>;
+  const thread = (c: Comment) => (
+    <li key={c.id} data-thread className="px-4 py-3">
+      <div className="text-xs text-dim">{who(c)} · {c.shot ? `Shot ${two(c.shot)}` : "Whole board"} · {ago(c.at)}</div>
+      <p className="mt-1 whitespace-pre-wrap break-words text-sm">{c.body}</p>
+      <ul className="mt-2 grid gap-2 border-l border-line pl-3 empty:hidden">
+        {data.comments.filter((r) => r.parent === c.id).map((r) => (
+          <li key={r.id}>
+            <div className="text-xs text-dim">{who(r)} · {ago(r.at)}</div>
+            <p className="mt-0.5 whitespace-pre-wrap break-words text-sm">{r.body}</p>
+          </li>
+        ))}
+      </ul>
+      <button className="mt-1.5 text-xs font-medium text-accent hover:underline" onClick={() => { setTo(c); box.current?.focus(); }}>{c.done ? "Reply and reopen" : "Reply"}</button>
+    </li>
+  );
   return (
     <aside data-region="comments" className="lg:sticky lg:top-6 lg:self-start print:hidden">
       <div className="rounded-xl border border-line bg-panel">
         <h2 className="border-b border-line px-4 py-3 text-sm font-semibold">Comments{threads.length ? ` (${threads.length})` : ""}</h2>
-        {threads.length === 0 && <p className="px-4 py-4 text-sm text-dim">No comments yet. Say what works and what does not, on the whole board or on one shot.</p>}
-        <ul className="max-h-[45vh] divide-y divide-line overflow-y-auto">
-          {threads.map((c) => (
-            <li key={c.id} data-thread className="px-4 py-3">
-              <div className="text-xs text-dim">{who(c)} · {c.shot ? `Shot ${two(c.shot)}` : "Whole board"} · {ago(c.at)}</div>
-              <p className="mt-1 whitespace-pre-wrap break-words text-sm">{c.body}</p>
-              <ul className="mt-2 grid gap-2 border-l border-line pl-3 empty:hidden">
-                {data.comments.filter((r) => r.parent === c.id).map((r) => (
-                  <li key={r.id}>
-                    <div className="text-xs text-dim">{who(r)} · {ago(r.at)}</div>
-                    <p className="mt-0.5 whitespace-pre-wrap break-words text-sm">{r.body}</p>
-                  </li>
-                ))}
-              </ul>
-              <button className="mt-1.5 text-xs font-medium text-accent hover:underline" onClick={() => { setTo(c); box.current?.focus(); }}>Reply</button>
-            </li>
-          ))}
-        </ul>
+        {threads.length === 0 && <p className="px-4 py-4 text-sm text-dim">{done.length ? "Every comment so far is marked done by the maker." : "No comments yet. Say what works and what does not, on the whole board or on one shot."}</p>}
+        <div className="max-h-[45vh] overflow-y-auto">
+          <ul className="divide-y divide-line">{threads.map(thread)}</ul>
+          {done.length > 0 && (
+            <details data-region="done" className="border-t border-line">
+              <summary className="cursor-pointer px-4 py-2.5 text-xs font-medium text-dim hover:text-ink">Done ({done.length})</summary>
+              <ul className="divide-y divide-line border-t border-line opacity-70">{done.map(thread)}</ul>
+            </details>
+          )}
+        </div>
         <form className="grid gap-2 border-t border-line p-4" onSubmit={(e) => { e.preventDefault(); void post(); }}>
           {to ? (
             <div className="flex items-center gap-2 rounded-lg bg-raised px-3 py-2 text-sm">

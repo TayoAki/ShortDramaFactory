@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ago, api, asset } from "@/lib/client";
 import { CARD, CELL_Y, NOTE_H, arrow, autoPos, type Pos } from "@/lib/board";
 import { PictureDialog } from "@/components/picture-dialog";
@@ -34,7 +34,7 @@ const images = (list: FileList | null) => Array.from(list ?? []).filter((f) => f
  */
 export function Storyboard({ episode, shots, takes, characters, mutate, patch, onOpen, onScript, scripting, templates, shared, notes, comments, library }: Props) {
   const [sharing, setSharing] = useState(false);
-  const [reading, setReading] = useState(false);
+  const [reading, setReading] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).has("comments"));
   const [layout, setLayoutState] = useState<"Grid" | "Canvas">(() => (typeof window !== "undefined" && window.localStorage.getItem("sdf_board") === "Canvas" ? "Canvas" : "Grid"));
   const setLayout = (v: "Grid" | "Canvas") => { window.localStorage.setItem("sdf_board", v); setLayoutState(v); };
   const canvas = layout === "Canvas" && shots.length > 0;
@@ -55,7 +55,8 @@ export function Storyboard({ episode, shots, takes, characters, mutate, patch, o
     await api(`notes/${id}`, { method: "PATCH", body: { after_shot_id: i < 0 ? null : shots[Math.min(i, shots.length - 1)].id } });
     await mutate();
   });
-  const threads = comments.filter((c) => !c.parent_id);
+  const threads = comments.filter((c) => !c.parent_id && !c.done);
+  const unseen = comments.filter((c) => !c.seen && !c.from_maker).length;
   const countFor = (id: string) => threads.filter((c) => c.shot_id === id).length;
   const a = useAction();
   const [drag, setDrag] = useState<string | null>(null);
@@ -110,11 +111,11 @@ export function Storyboard({ episode, shots, takes, characters, mutate, patch, o
         )}
         {shots.length > 0 && !canvas && <Button onClick={() => addNote()}>Add note</Button>}
         {shots.length > 0 && <Button busy={scripting} disabled={!hasPictures} onClick={onScript}>{scripting ? "Writing from the pictures" : "Write script from pictures"}</Button>}
-        {(comments.length > 0 || shared) && <Button data-region="comments" onClick={() => setReading(true)}>{threads.length ? `Comments (${threads.length})` : "Comments"}</Button>}
+        {(comments.length > 0 || shared) && <Button data-region="comments" onClick={() => setReading(true)}>{threads.length ? `Comments (${threads.length})` : "Comments"}{unseen > 0 && <span className="ml-2 rounded-full bg-accent px-1.5 py-px text-[11px] font-semibold text-accent-ink">{unseen} new</span>}</Button>}
         {shots.length > 0 && <Button data-region="share" onClick={() => setSharing(true)}>{shared ? "Shared" : "Share"}</Button>}
       </div>
       {sharing && <ShareDialog episode={episode} shared={shared} mutate={mutate} onClose={() => setSharing(false)} />}
-      {reading && <CommentsDialog comments={comments} shots={shots} shared={shared} mutate={mutate} onClose={() => setReading(false)} />}
+      {reading && <CommentsDialog episode={episode} comments={comments} shots={shots} shared={shared} mutate={mutate} onClose={() => setReading(false)} />}
       <ErrorNote>{a.error}</ErrorNote>
       {canvas && (
         <Canvas
@@ -388,16 +389,34 @@ function Canvas({ items, shots, scroller, zoom, setZoom, patch, onAddNote, onTid
 }
 
 /** What people wrote on the shared page. The maker reads, answers and clears them here. */
-function CommentsDialog({ comments, shots, shared, mutate, onClose }: { comments: Row[]; shots: Row[]; shared: boolean; mutate: Props["mutate"]; onClose: () => void }) {
+function CommentsDialog({ episode, comments, shots, shared, mutate, onClose }: { episode: string; comments: Row[]; shots: Row[]; shared: boolean; mutate: Props["mutate"]; onClose: () => void }) {
   const a = useAction();
   const [answering, setAnswering] = useState<string | null>(null);
   const [text, setText] = useState("");
+  const [tab, setTab] = useState<"Open" | "Done">("Open");
+  // What was unread when the list opened keeps its "New" tag until the list is closed.
+  const [fresh] = useState(() => new Set<string>(comments.filter((c) => !c.seen && !c.from_maker).map((c) => c.id)));
+  useEffect(() => {
+    if (fresh.size) void api(`episodes/${episode}/comments/seen`, { method: "POST" }).then(() => mutate(), () => {});
+  }, [episode, fresh, mutate]);
   const remove = (id: string) => a.run(async () => { await api(`comments/${id}`, { method: "DELETE" }); await mutate(); });
   const reply = (id: string) => a.run(async () => { await api(`comments/${id}/reply`, { body: { body: text } }); setText(""); setAnswering(null); await mutate(); });
-  const threads = comments.filter((c) => !c.parent_id);
+  const mark = (id: string, done: boolean) => a.run(async () => { await api(`comments/${id}`, { method: "PATCH", body: { done } }); await mutate(); });
+  const roots = comments.filter((c) => !c.parent_id);
+  const threads = roots.filter((c) => !!c.done === (tab === "Done"));
+  const isNew = (id: string) => fresh.has(id) && <span className="ml-1.5 rounded bg-accent px-1 py-px text-[10px] font-semibold text-accent-ink">New</span>;
   return (
     <Modal title="Comments" onClose={onClose} wide>
-      {threads.length === 0 && <p className="text-sm text-dim">{shared ? "No comments yet. People with the share link can leave them on any panel." : "No comments."}</p>}
+      {roots.length > 0 && (
+        <div role="tablist" className="-mt-1 mb-4 flex gap-1 border-b border-line">
+          {(["Open", "Done"] as const).map((t) => (
+            <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={cx("-mb-px border-b-2 px-3 py-2 text-sm font-medium", tab === t ? "border-accent text-ink" : "border-transparent text-dim hover:text-ink")}>
+              {t} ({roots.filter((c) => !!c.done === (t === "Done")).length})
+            </button>
+          ))}
+        </div>
+      )}
+      {threads.length === 0 && <p className="text-sm text-dim">{roots.length ? (tab === "Open" ? "Nothing open. Every comment is marked done." : "Nothing is marked done yet.") : shared ? "No comments yet. People with the share link can leave them on any panel." : "No comments."}</p>}
       <ul className="divide-y divide-line">
         {threads.map((c) => {
           const shot = shots.find((s) => s.id === c.shot_id);
@@ -405,16 +424,17 @@ function CommentsDialog({ comments, shots, shared, mutate, onClose }: { comments
             <li key={c.id} data-thread className="py-3 first:pt-0">
               <div className="flex gap-3">
                 <div className="min-w-0 flex-1">
-                  <div className="text-xs text-dim"><span className="font-semibold text-ink">{c.author}</span> · {shot ? `Shot ${String(shot.idx).padStart(2, "0")}` : "Whole board"} · {ago(c.created_at)}</div>
+                  <div className="text-xs text-dim"><span className="font-semibold text-ink">{c.author}</span>{isNew(c.id)} · {shot ? `Shot ${String(shot.idx).padStart(2, "0")}` : "Whole board"} · {ago(c.created_at)}</div>
                   <p className="mt-1 whitespace-pre-wrap break-words text-sm">{c.body}</p>
                 </div>
+                <Button small disabled={a.busy} onClick={() => mark(c.id, !c.done)}>{c.done ? "Reopen" : "Mark done"}</Button>
                 <Button small kind="ghost" disabled={a.busy} onClick={() => remove(c.id)}>Delete</Button>
               </div>
               <ul className="ml-4 mt-2 grid gap-2 border-l border-line pl-3 empty:hidden">
                 {comments.filter((r) => r.parent_id === c.id).map((r) => (
                   <li key={r.id} className="flex gap-3">
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs text-dim"><span className="font-semibold text-ink">{r.author}</span>{r.from_maker && <span className="ml-1.5 rounded bg-accent/15 px-1 py-px text-[10px] font-semibold text-accent">Maker</span>} · {ago(r.created_at)}</div>
+                      <div className="text-xs text-dim"><span className="font-semibold text-ink">{r.author}</span>{r.from_maker && <span className="ml-1.5 rounded bg-accent/15 px-1 py-px text-[10px] font-semibold text-accent">Maker</span>}{isNew(r.id)} · {ago(r.created_at)}</div>
                       <p className="mt-0.5 whitespace-pre-wrap break-words text-sm">{r.body}</p>
                     </div>
                     <Button small kind="ghost" disabled={a.busy} onClick={() => remove(r.id)}>Delete</Button>

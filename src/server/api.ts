@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { Readable } from "node:stream";
 import { sql, migrate } from "./db";
 import { currentUser, encrypt, forgotPassword, HttpError, login, logout, resetPassword, signup, verifySignup, type Me } from "./auth";
-import { mailConfigured } from "./mail";
+import { mailConfigured, sendMail } from "./mail";
 import crypto from "node:crypto";
 import { handleMcp } from "./mcp";
 import { DEFAULTS, FLAT_CENTS, apiKeyFor, getWorkspace, monthSpendCents, type Settings } from "./settings";
@@ -208,6 +208,13 @@ const routes: [string, RegExp, Handler][] = [
         select 1 from takes t where t.shot_id = s.id and t.status = 'done' and t.kind in ('image','video','voice')
         group by t.kind having count(*) > 1 and bool_and(t.created_at > now() - interval '7 days'))
       group by e.id, d.title order by e.created_at desc limit 6`;
+    // Comments from people with a share link that the maker has not opened yet, one row per episode.
+    const comments = await sql`
+      select e.id as episode_id, e.drama_id, e.number, e.title, d.title as drama, count(*)::int as count, max(c.created_at) as at,
+        (array_agg(c.author order by c.created_at desc))[1] as author, (array_agg(c.body order by c.created_at desc))[1] as body
+      from board_comments c join episodes e on e.id = c.episode_id join dramas d on d.id = e.drama_id
+      where c.workspace_id = ${c.ws} and not c.seen and not c.from_maker
+      group by e.id, d.title order by max(c.created_at) desc limit 10`;
     const w = await getWorkspace(c.ws);
     const [first] = await sql`select id from dramas where workspace_id = ${c.ws} order by created_at limit 1`;
     const [cast] = await sql`select count(*)::int as n from characters where workspace_id = ${c.ws}`;
@@ -221,7 +228,7 @@ const routes: [string, RegExp, Handler][] = [
       episode: written ? { id: written.id, dramaId: written.drama_id } : null,
       exported: exported.n > 0,
     };
-    return { active, recent, counts, toPick, failed, setup, budget: w.monthly_budget_cents, ...(await monthSpendCents(c.ws)) };
+    return { active, recent, counts, toPick, failed, comments, setup, budget: w.monthly_budget_cents, ...(await monthSpendCents(c.ws)) };
   }],
 
   ["GET", /^dramas$/, async (c) => {
@@ -338,7 +345,7 @@ const routes: [string, RegExp, Handler][] = [
       shots: await sql`select * from shots where episode_id = ${episode.id} order by idx`,
       templates: TEMPLATES.map(({ key, name, about, panels }) => ({ key, name, about, panels: panels.length })),
       notes: await sql`select id, after_shot_id, body, pos_x, pos_y from board_notes where episode_id = ${episode.id} order by created_at`,
-      comments: await sql`select id, shot_id, parent_id, from_maker, author, body, created_at from board_comments where episode_id = ${episode.id} order by created_at`,
+      comments: await sql`select id, shot_id, parent_id, from_maker, done, seen, author, body, created_at from board_comments where episode_id = ${episode.id} order by created_at`,
       library: !!PEXELS(),
       takes: await sql`select t.id, t.shot_id, t.kind, t.status, t.asset_id, t.picked, t.note, t.direction, t.error, t.model, t.cost_cents::float, t.created_at
         from takes t join shots s on s.id = t.shot_id where s.episode_id = ${episode.id} order by t.created_at`,
@@ -422,8 +429,18 @@ const routes: [string, RegExp, Handler][] = [
     const parent = await own("board_comments", c.p[0], c.ws);
     const text = str(c.body.body, 1000).trim();
     if (!text) throw new HttpError(400, "Write a reply first.");
-    await sql`insert into board_comments (workspace_id, episode_id, shot_id, parent_id, from_maker, author, body)
-      values (${c.ws}, ${parent.episode_id}, ${parent.shot_id}, ${parent.parent_id ?? parent.id}, true, ${str(c.me.name, 60).trim() || "The maker"}, ${text})`;
+    await sql`insert into board_comments (workspace_id, episode_id, shot_id, parent_id, from_maker, seen, author, body)
+      values (${c.ws}, ${parent.episode_id}, ${parent.shot_id}, ${parent.parent_id ?? parent.id}, true, true, ${str(c.me.name, 60).trim() || "The maker"}, ${text})`;
+    return {};
+  }],
+  // Done is a mark on the whole thread. A done thread stays readable, out of the way.
+  ["PATCH", /^comments\/([^/]+)$/, async (c) => {
+    const t = await own("board_comments", c.p[0], c.ws);
+    await sql`update board_comments set done = ${!!c.body.done} where id = ${t.parent_id ?? t.id}`;
+    return {};
+  }],
+  ["POST", /^episodes\/([^/]+)\/comments\/seen$/, async (c) => {
+    await sql`update board_comments set seen = true where episode_id = ${c.p[0]} and workspace_id = ${c.ws} and not seen`;
     return {};
   }],
   ["DELETE", /^comments\/([^/]+)$/, async (c) => sql`delete from board_comments where id = ${c.p[0]} and workspace_id = ${c.ws}`.then(() => ({}))],
@@ -616,7 +633,7 @@ async function serveAsset(req: Request, url: URL, id: string): Promise<Response>
 
 /** The shared storyboard behind a secret link: the board as data, one of its pictures, or a new comment. Nothing else is reachable through it. */
 async function sharedBoard(req: Request, token: string, rest: string[], body: Row): Promise<Response> {
-  const [ep] = token.length >= 16 ? await sql`select e.id, e.workspace_id, e.number, e.title, e.synopsis, d.title as drama from episodes e join dramas d on d.id = e.drama_id where e.share_token = ${token}` : [];
+  const [ep] = token.length >= 16 ? await sql`select e.id, e.workspace_id, e.drama_id, e.number, e.title, e.synopsis, d.title as drama from episodes e join dramas d on d.id = e.drama_id where e.share_token = ${token}` : [];
   if (!ep) return json({ error: "This link no longer works." }, 404);
   const shots = await sql`select s.id, s.idx, s.framing, s.seconds, s.picture, s.line, s.delivery, s.pos_x, s.pos_y, c.name as speaker,
       (select t.asset_id from takes t where t.shot_id = s.id and t.kind = 'image' and t.status = 'done' and t.asset_id is not null order by t.picked desc, t.created_at desc limit 1) as asset_id
@@ -631,8 +648,18 @@ async function sharedBoard(req: Request, token: string, rest: string[], body: Ro
     const [parent] = uuid(body.parent) ? await sql`select id, parent_id, shot_id from board_comments where id = ${body.parent} and episode_id = ${ep.id}` : [];
     if (body.parent && !parent) return json({ error: "That comment is gone. Reload the page." }, 400);
     const shot = shots.find((s) => s.idx === Number(body.shot));
+    const [unseen] = await sql`select count(*)::int as n from board_comments where episode_id = ${ep.id} and not seen and not from_maker`;
     await sql`insert into board_comments (workspace_id, episode_id, shot_id, parent_id, author, body)
       values (${ep.workspace_id}, ${ep.id}, ${parent ? parent.shot_id : shot?.id ?? null}, ${parent ? parent.parent_id ?? parent.id : null}, ${author}, ${text})`;
+    // A new reply reopens a thread the maker had marked done, so it is not missed.
+    if (parent) await sql`update board_comments set done = false where id = ${parent.parent_id ?? parent.id}`;
+    // One email for the first unread comment on a board, not one per comment. The rest wait on the Monitor.
+    if (mailConfigured() && unseen.n === 0) {
+      const to = await sql`select email from users where workspace_id = ${ep.workspace_id}`;
+      const link = `${publicBase() || new URL(req.url).origin}/dramas/${ep.drama_id}/episodes/${ep.id}?comments`;
+      const mail = `${author} commented on "${ep.title}" (${ep.drama}, episode ${ep.number}):\n\n${text}\n\nRead and reply: ${link}\n\nYou get one email for the first unread comment on a board. Later ones wait on your Monitor.`;
+      for (const u of to) await sendMail(u.email, `New comment on ${ep.title}`, mail).catch((e) => console.error("comment mail failed", e));
+    }
     return json({});
   }
   if (req.method !== "GET") return json({ error: "Not found." }, 404);
@@ -645,11 +672,11 @@ async function sharedBoard(req: Request, token: string, rest: string[], body: Ro
   }
   if (rest.length) return json({ error: "Not found." }, 404);
   const notes = await sql`select n.body, n.pos_x, n.pos_y, s.idx from board_notes n left join shots s on s.id = n.after_shot_id where n.episode_id = ${ep.id} order by n.created_at`;
-  const comments = await sql`select c.id, c.parent_id, c.from_maker, c.author, c.body, c.created_at, s.idx from board_comments c left join shots s on s.id = c.shot_id where c.episode_id = ${ep.id} order by c.created_at`;
+  const comments = await sql`select c.id, c.parent_id, c.from_maker, c.done, c.author, c.body, c.created_at, s.idx from board_comments c left join shots s on s.id = c.shot_id where c.episode_id = ${ep.id} order by c.created_at`;
   return json({ drama: ep.drama, number: ep.number, title: ep.title, synopsis: ep.synopsis,
     shots: shots.map((s) => ({ number: s.idx, framing: s.framing, seconds: s.seconds, picture: s.picture, line: s.line, delivery: s.delivery, speaker: s.speaker, x: s.pos_x, y: s.pos_y, image: s.asset_id ? `/api/share/${token}/asset/${s.asset_id}` : null })),
     notes: notes.map((n) => ({ after: n.idx ?? 0, body: n.body, x: n.pos_x, y: n.pos_y })),
-    comments: comments.map((c) => ({ id: c.id, parent: c.parent_id, maker: c.from_maker, shot: c.idx ?? null, author: c.author, body: c.body, at: c.created_at })) });
+    comments: comments.map((c) => ({ id: c.id, parent: c.parent_id, maker: c.from_maker, done: c.done, shot: c.idx ?? null, author: c.author, body: c.body, at: c.created_at })) });
 }
 
 export async function handle(req: Request, path: string[]): Promise<Response> {
