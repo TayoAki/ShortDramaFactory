@@ -41,6 +41,15 @@ export async function toMp3(buf: Buffer): Promise<Buffer> {
   });
 }
 
+/** A small JPEG copy of a picture, as a data URL, for showing to a model without sending the full file. */
+export async function smallJpegDataUrl(file: string, max = 768): Promise<string> {
+  return withTmp(async (dir) => {
+    const out = path.join(dir, "small.jpg");
+    await ffmpeg(["-i", file, "-vf", `scale='min(${max},iw)':'min(${max},ih)':force_original_aspect_ratio=decrease`, "-frames:v", "1", "-q:v", "5", out]);
+    return `data:image/jpeg;base64,${(await fs.readFile(out)).toString("base64")}`;
+  });
+}
+
 export type Segment = { video?: string; image?: string; audio?: string; seconds: number; line?: string };
 
 const W = 1080;

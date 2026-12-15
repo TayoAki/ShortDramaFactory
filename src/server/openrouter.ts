@@ -34,9 +34,9 @@ async function call(key: string, pathOrUrl: string, init: RequestInit = {}): Pro
 
 const usd2cents = (usd: unknown) => (typeof usd === "number" ? usd * 100 : 0);
 
-type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+export type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 
-export async function chatJson<T>(key: string, model: string, system: string, user: string): Promise<{ data: T; cents: number }> {
+export async function chatJson<T>(key: string, model: string, system: string, user: string | Part[]): Promise<{ data: T; cents: number }> {
   const res = await call(key, "/chat/completions", {
     method: "POST",
     body: JSON.stringify({

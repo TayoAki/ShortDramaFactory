@@ -18,9 +18,9 @@ const id = (what: string) => ({ type: "string", description: `The ${what}'s id, 
 const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 const link = (assetId: string | null) => (assetId ? signedAssetUrl(assetId) : null);
 
-const ACTIONS = ["write", "images", "videos", "voices", "lipsync", "redo", "music", "export"];
+const ACTIONS = ["write", "script", "images", "videos", "voices", "lipsync", "redo", "music", "export"];
 const ACTION_HELP =
-  "write: the AI writer turns the episode brief into a shot list (replaces existing shots). images: pictures for approved shots. videos: animate approved shots that have a picture. " +
+  "write: the AI writer turns the episode brief into a shot list (replaces existing shots). script: the AI writer looks at the shots' pictures and fills in any empty script fields. images: pictures for approved shots. videos: animate approved shots that have a picture. " +
   "voices: record lines. lipsync: lip-sync close-ups that have a picture and a voice take. redo: remake every take that has a note. music: make the underscore. export: cut the picked takes into the final 9:16 video (free).";
 
 /** Refuses to spend more than the person agreed to. The app's monthly budget still applies on top. */

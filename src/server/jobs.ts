@@ -4,7 +4,7 @@ import { apiKeyFor, falKeyFor, FLAT_CENTS, getWorkspace, monthSpendCents, type S
 import * as fal from "./fal";
 import * as or from "./openrouter";
 import { assetPath, assetDataUrl, getAsset, providerUrl, saveAsset, signedAssetUrl, sniffMime } from "./storage";
-import { assemble, toMp3, type Segment } from "./ffmpeg";
+import { assemble, smallJpegDataUrl, toMp3, type Segment } from "./ffmpeg";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 export type Job = Row & { id: string; workspace_id: string; type: string; payload: Row };
@@ -326,6 +326,69 @@ Reply with JSON only, in this shape:
                   ${ids}, ${String(s.picture || "")}, ${String(s.motion || "")}, ${String(s.line || "")}, ${speaker},
                   ${String(s.delivery || "")}, ${Math.min(15, Math.max(3, Math.round(Number(s.seconds) || 5)))})`;
       }
+    });
+    return cents || FLAT_CENTS.script;
+  },
+
+  /** Looks at each shot's picture, in order, and writes the script beside it. It only fills fields that are still empty. */
+  async write_from_pictures(job) {
+    const [ep] = await sql`select * from episodes where id = ${job.payload.episodeId}`;
+    if (!ep) throw new Canceled();
+    const [drama] = await sql`select * from dramas where id = ${ep.drama_id}`;
+    const characters = await sql`select * from characters where drama_id = ${drama.id} order by created_at`;
+    const memory = await sql`select * from memory_items where drama_id = ${drama.id} order by created_at`;
+    const shots = await sql`select * from shots where episode_id = ${ep.id} order by idx`;
+    const ws = await getWorkspace(ep.workspace_id);
+    const parts: or.Part[] = [{ type: "text", text: [
+      `Series: ${drama.title}. ${drama.logline}`,
+      `Characters:\n${characters.map((c) => `- ${c.name}${c.role ? ` (${c.role})` : ""}: ${c.description}`).join("\n") || "- none saved; leave speaker empty unless a line clearly needs one"}`,
+      `Places and props:\n${memory.filter((m) => m.kind !== "rule").map((m) => `- ${m.name}: ${m.description}`).join("\n") || "- none saved"}`,
+      rulesText(memory),
+      `Brief from the showrunner: ${ep.brief || "none"}`,
+      `The storyboard for episode ${ep.number} follows, one picture per shot, in order.`,
+    ].filter(Boolean).join("\n\n") }];
+    let seen = 0;
+    for (const s of shots) {
+      const still = await bestTake(s.id, "image");
+      const written = [s.picture && `what happens: ${s.picture}`, s.line && `line: ${s.line}`].filter(Boolean).join("; ");
+      parts.push({ type: "text", text: `Shot ${s.idx}${written ? ` (already written, keep it consistent with this: ${written})` : ""}${still ? ":" : ": no picture yet, write it from the story around it."}` });
+      if (still && seen < 24) {
+        const a = await getAsset(still.asset_id);
+        if (a) { parts.push({ type: "image_url", image_url: { url: await smallJpegDataUrl(assetPath(a)) } }); seen++; }
+      }
+    }
+    if (!seen) throw new UserError("No shot has a picture yet. Add pictures to the storyboard first.");
+    const system = `You are the head writer for a vertical short drama series (9:16, phone screens).
+You are given a storyboard: one picture per shot, in order. Write the script that goes with these pictures so they tell one short story with a hook at the start and a turn at the end.
+Describe what each picture shows; do not invent things that contradict it. Use the listed character names when a person in a picture plausibly is that character. Keep each spoken line short enough to say within the shot. Not every shot needs a line.
+Reply with JSON only, in this shape:
+{"title": string, "synopsis": string (two sentences), "music": string (one sentence describing the underscore),
+ "shots": [{"number": number (the shot number given), "framing": "wide" | "medium" | "close-up" | "insert",
+            "picture": string (what the frame shows: who, where, pose, expression, light),
+            "motion": string (what moves during the shot, including the camera),
+            "characters": string[], "speaker": string or null, "line": string (spoken words only, or empty),
+            "delivery": string (how the line is said, or empty), "seconds": number (3 to 8)}]}`;
+    await progress(job, 0.2, "Reading the pictures");
+    type Plan = { title?: string; synopsis?: string; music?: string; shots?: Row[] };
+    const { data, cents } = await or.chatJson<Plan>(await apiKeyFor(ep.workspace_id), ws.settings.script_model, system, parts);
+    if (!Array.isArray(data.shots) || !data.shots.length) throw new or.ProviderError("The writing model returned no script. Try again.");
+    const byName = (name: unknown) => characters.find((x) => String(x.name).toLowerCase() === String(name ?? "").toLowerCase());
+    const keep = (old: string, fresh: unknown) => (old ? old : String(fresh || ""));
+    await sql.begin(async (tx) => {
+      for (const s of shots) {
+        const w = data.shots!.find((x) => Number(x.number) === s.idx);
+        if (!w) continue;
+        const speaker = s.speaker_id ?? (s.line ? null : byName(w.speaker)?.id ?? null);
+        const ids = new Set<string>(s.character_ids as string[]);
+        for (const n of Array.isArray(w.characters) ? w.characters : []) { const c = byName(n); if (c) ids.add(c.id); }
+        if (speaker) ids.add(speaker);
+        const untouched = !s.picture && !s.motion && !s.line;
+        await tx`update shots set framing = ${keep(s.framing, w.framing)}, picture = ${keep(s.picture, w.picture)}, motion = ${keep(s.motion, w.motion)},
+          line = ${keep(s.line, w.line)}, delivery = ${keep(s.delivery, s.line ? "" : w.delivery)}, speaker_id = ${speaker}, character_ids = ${[...ids]},
+          seconds = ${untouched ? Math.min(15, Math.max(3, Math.round(Number(w.seconds) || s.seconds))) : s.seconds} where id = ${s.id}`;
+      }
+      const named = ep.title && ep.title !== `Episode ${ep.number}`;
+      await tx`update episodes set title = ${named ? ep.title : String(data.title || ep.title)}, synopsis = ${keep(ep.synopsis, data.synopsis)}, music_prompt = ${keep(ep.music_prompt, data.music)} where id = ${ep.id}`;
     });
     return cents || FLAT_CENTS.script;
   },

@@ -63,7 +63,7 @@ async function planRun(ws: string, episodeId: string, body: Row): Promise<Plan> 
   const plan: Plan = { jobs: [], skipped: [] };
   const ref = { dramaId: ep.drama_id, episodeId: ep.id };
   const videoModel = ep.video_model || settings.video_model;
-  if (!only && !shots.length && !["music", "export", "redo", "write"].includes(action)) plan.skipped.push("No shots are approved yet. Approve the shots you want to make.");
+  if (!only && !shots.length && !["music", "export", "redo", "write", "script"].includes(action)) plan.skipped.push("No shots are approved yet. Approve the shots you want to make.");
 
   const add = async (s: Row, kind: string, note: string) => {
     const type = `shot_${kind}`;
@@ -117,6 +117,10 @@ async function planRun(ws: string, episodeId: string, body: Row): Promise<Plan> 
     plan.jobs.push({ type: "episode_music", label: `Music · episode ${ep.number}`, payload: { episodeId: ep.id }, est: FLAT_CENTS.music, ...ref });
   } else if (action === "export") {
     plan.jobs.push({ type: "episode_export", label: `Export · episode ${ep.number}`, payload: { episodeId: ep.id }, est: 0, ...ref });
+  } else if (action === "script") {
+    const withPicture = all.filter((s) => has(s.id, "image", ["done"])).length;
+    if (!withPicture) plan.skipped.push("No shot has a picture yet. Add pictures to the storyboard first.");
+    else plan.jobs.push({ type: "write_from_pictures", label: `Script from pictures · episode ${ep.number}`, payload: { episodeId: ep.id }, est: FLAT_CENTS.script + withPicture, ...ref });
   } else if (action === "write") {
     plan.jobs.push({ type: "write_episode", label: `Write · episode ${ep.number}`, payload: { episodeId: ep.id }, est: FLAT_CENTS.script, ...ref });
   } else throw new HttpError(400, "Unknown action.");
@@ -357,6 +361,16 @@ const routes: [string, RegExp, Handler][] = [
       await addUploadedPicture(c.ws, s.id, file);
     }
     return { count: files.length };
+  }],
+  ["POST", /^episodes\/([^/]+)\/reorder$/, async (c) => {
+    const ep = await own("episodes", c.p[0], c.ws);
+    const current = await sql`select id from shots where episode_id = ${ep.id} order by idx`;
+    const order: string[] = Array.isArray(c.body.order) ? c.body.order.filter(uuid) : [];
+    const known = new Set(current.map((s) => s.id));
+    if (order.length !== current.length || new Set(order).size !== order.length || order.some((x) => !known.has(x)))
+      throw new HttpError(400, "The shot list changed. Reload and try again.");
+    await sql.begin(async (tx) => { for (let i = 0; i < order.length; i++) await tx`update shots set idx = ${i + 1} where id = ${order[i]}`; });
+    return {};
   }],
   ["POST", /^episodes\/([^/]+)\/approve-all$/, async (c) => {
     await sql`update shots set approved = true where episode_id = ${c.p[0]} and workspace_id = ${c.ws}`;

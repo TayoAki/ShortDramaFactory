@@ -37,6 +37,7 @@ export default function EpisodePage({ params }: { params: Promise<{ id: string; 
   const shots: Row[] = data.shots;
   const shot = shots.find((s) => s.id === sel) ?? shots[0];
   const writing = data.jobs.some((j: Row) => j.type === "write_episode");
+  const scripting = data.jobs.some((j: Row) => j.type === "write_from_pictures");
   const exporting = data.jobs.find((j: Row) => j.type === "episode_export");
   const scoring = data.jobs.some((j: Row) => j.type === "episode_music");
   const approved = shots.filter((s) => s.approved).length;
@@ -142,7 +143,8 @@ export default function EpisodePage({ params }: { params: Promise<{ id: string; 
 
       {view === "Storyboard" || shots.length === 0 ? (
         <div className="mt-5">
-          <Storyboard episode={eid} shots={shots} takes={byShot} characters={data.characters} mutate={mutate} patch={patch} onOpen={(sid) => { setSel(sid); setView("Takes"); }} />
+          <Storyboard episode={eid} shots={shots} takes={byShot} characters={data.characters} mutate={mutate} patch={patch} onOpen={(sid) => { setSel(sid); setView("Takes"); }}
+            scripting={scripting} onScript={() => run("Write script from pictures", { action: "script" }, "The writer looks at each shot's picture, in order, and fills in what is still empty: what happens, the line, who speaks and how. Text you already wrote stays.")} />
         </div>
       ) : (
         <div className="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
