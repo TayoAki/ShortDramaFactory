@@ -8,7 +8,7 @@ export async function api<T = Record<string, unknown>>(path: string, opts: { met
     body: opts.form ?? (opts.body ? JSON.stringify(opts.body) : undefined),
   });
   if (res.status === 401 && !path.startsWith("auth/")) {
-    if (typeof window !== "undefined" && window.location.pathname !== "/login") window.location.href = "/login";
+    if (typeof window !== "undefined" && window.location.pathname !== "/login") window.location.href = window.localStorage.getItem("sdf_returning") ? "/login?signin=1" : "/login";
     throw new Error("Sign in to continue.");
   }
   const data = await res.json().catch(() => ({}));

@@ -46,7 +46,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           )}
           <div className="flex items-center gap-2 px-1 md:mt-3">
             <span className="hidden min-w-0 flex-1 truncate text-xs text-dim md:block">{data?.user?.email}</span>
-            <button className="text-xs text-dim hover:text-ink" onClick={async () => { await api("auth/logout", { method: "POST" }); window.location.href = "/login"; }}>
+            <button className="text-xs text-dim hover:text-ink" onClick={async () => { await api("auth/logout", { method: "POST" }); window.location.href = "/login?signin=1"; }}>
               Sign out
             </button>
           </div>
