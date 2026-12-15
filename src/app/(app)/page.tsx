@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { api, money, refresh, useApi } from "@/lib/client";
 import { Bar, Button, Chip, Empty } from "@/components/ui";
+import { GettingStarted } from "@/components/getting-started";
 
 type Job = { id: string; label: string; status: string; progress: number; detail: string; est_cents: number; cost_cents: number; error: string | null; finished_at: string; started_at: string | null; episode_id: string | null; drama_id: string | null };
 
@@ -26,6 +27,8 @@ export default function Monitor() {
         <h1 className="text-2xl font-semibold tracking-tight">Monitor</h1>
         <p className="mt-1 text-sm text-dim">What the studio is making right now, what is waiting, and what it has cost.</p>
       </header>
+
+      <GettingStarted setup={data.setup} />
 
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Making now" value={String(running.length)} />

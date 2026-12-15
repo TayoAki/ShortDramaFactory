@@ -159,7 +159,19 @@ const routes: [string, RegExp, Handler][] = [
         group by t.kind having count(*) > 1 and bool_and(t.created_at > now() - interval '7 days'))
       group by e.id, d.title order by e.created_at desc limit 6`;
     const w = await getWorkspace(c.ws);
-    return { active, recent, counts, toPick, budget: w.monthly_budget_cents, ...(await monthSpendCents(c.ws)) };
+    const [first] = await sql`select id from dramas where workspace_id = ${c.ws} order by created_at limit 1`;
+    const [cast] = await sql`select count(*)::int as n from characters where workspace_id = ${c.ws}`;
+    const [written] = await sql`select e.id, e.drama_id from episodes e where e.workspace_id = ${c.ws}
+      and exists (select 1 from shots s where s.episode_id = e.id) order by e.created_at limit 1`;
+    const [exported] = await sql`select count(*)::int as n from episodes where workspace_id = ${c.ws} and final_asset_id is not null`;
+    const setup = {
+      hasKey: w.hasKey || !!process.env.OPENROUTER_API_KEY,
+      dramaId: first?.id ?? null,
+      hasCast: cast.n > 0,
+      episode: written ? { id: written.id, dramaId: written.drama_id } : null,
+      exported: exported.n > 0,
+    };
+    return { active, recent, counts, toPick, setup, budget: w.monthly_budget_cents, ...(await monthSpendCents(c.ws)) };
   }],
 
   ["GET", /^dramas$/, async (c) => ({

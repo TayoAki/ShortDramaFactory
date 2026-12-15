@@ -53,7 +53,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
       <main className="min-w-0 px-4 py-6 md:px-8 md:py-8">
-        {s && !s.hasKey && (
+        {s && !s.hasKey && path !== "/" && (
           <Link href="/settings" className="mb-6 block rounded-lg border border-accent/40 bg-accent/10 px-4 py-3 text-sm">
             <b className="text-accent">Add your OpenRouter key to start making things.</b> <span className="text-dim">Planning works without it. Open Settings.</span>
           </Link>

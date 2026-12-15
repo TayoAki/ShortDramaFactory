@@ -8,11 +8,14 @@ import { AutoText, Button, Chip, Empty, ErrorNote, Field, Input, Modal, Select, 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const TABS = ["Episodes", "Cast", "Memory"] as const;
 
-export default function DramaPage({ params }: { params: Promise<{ id: string }> }) {
+type Tab = (typeof TABS)[number];
+
+export default function DramaPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string }> }) {
   const { id } = use(params);
+  const wanted = use(searchParams).tab as Tab | undefined;
   const key = `dramas/${id}`;
   const { data, mutate, error } = useApi(key, 3000);
-  const [tab, setTab] = useState<(typeof TABS)[number]>("Episodes");
+  const [tab, setTab] = useState<Tab>(wanted && TABS.includes(wanted) ? wanted : "Episodes");
   const router = useRouter();
   const a = useAction();
   if (error) return <ErrorNote>{error.message}</ErrorNote>;
@@ -36,6 +39,7 @@ export default function DramaPage({ params }: { params: Promise<{ id: string }> 
       <div role="tablist" className="mt-6 flex gap-1 border-b border-line">
         {TABS.map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={cx("-mb-px border-b-2 px-4 py-2.5 text-sm font-medium", tab === t ? "border-accent text-ink" : "border-transparent text-dim hover:text-ink")}>
+            <Mark done={t === "Episodes" ? data.episodes.length > 0 : t === "Cast" ? data.characters.some((c: Row) => c.sheet_asset_id) : data.memory.length > 0} />
             {t} <span className="ml-1 text-xs text-dim">{t === "Episodes" ? data.episodes.length : t === "Cast" ? data.characters.length : data.memory.length}</span>
           </button>
         ))}
@@ -43,7 +47,7 @@ export default function DramaPage({ params }: { params: Promise<{ id: string }> 
       </div>
 
       <div className="mt-6">
-        {tab === "Episodes" && <Episodes id={id} episodes={data.episodes} />}
+        {tab === "Episodes" && <Episodes id={id} episodes={data.episodes} noCast={data.characters.length === 0} toCast={() => setTab("Cast")} />}
         {tab === "Cast" && <Cast id={id} characters={data.characters} mutate={mutate} save={save} working={working} />}
         {tab === "Memory" && <Memory id={id} items={data.memory} mutate={mutate} save={save} working={working} />}
       </div>
@@ -51,7 +55,16 @@ export default function DramaPage({ params }: { params: Promise<{ id: string }> 
   );
 }
 
-function Episodes({ id, episodes }: { id: string; episodes: Row[] }) {
+/** Shows whether a part of the drama is set up: a tick when it is, an empty ring when it is not. */
+function Mark({ done }: { done: boolean }) {
+  return done ? (
+    <span aria-label="Done" className="mr-1.5 inline-block w-3.5 text-center text-xs text-good">✓</span>
+  ) : (
+    <span aria-label="Not set up yet" className="mr-1.5 inline-block size-3 rounded-full border border-dim align-[-1px]" />
+  );
+}
+
+function Episodes({ id, episodes, noCast, toCast }: { id: string; episodes: Row[]; noCast: boolean; toCast: () => void }) {
   const [open, setOpen] = useState(false);
   const router = useRouter();
   const a = useAction();
@@ -60,7 +73,10 @@ function Episodes({ id, episodes }: { id: string; episodes: Row[] }) {
     <>
       <div className="mb-4 flex"><Button kind="primary" className="ml-auto" onClick={() => setOpen(true)}>New episode</Button></div>
       {episodes.length === 0 ? (
-        <Empty title="No episodes yet">Set up the cast and memory first if you like, then start episode 1 with a short brief.</Empty>
+        <Empty title="No episodes yet">
+          Set up the cast and memory first if you like, then start episode 1 with a short brief.
+          {noCast && <div className="mt-4"><Button onClick={toCast}>Set up the cast</Button></div>}
+        </Empty>
       ) : (
         <ul className="divide-y divide-line rounded-xl border border-line bg-panel">
           {episodes.map((e) => (
