@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import { Readable } from "node:stream";
 import { sql, migrate } from "./db";
-import { currentUser, encrypt, HttpError, login, logout, signup, verifySignup, type Me } from "./auth";
+import { currentUser, encrypt, forgotPassword, HttpError, login, logout, resetPassword, signup, verifySignup, type Me } from "./auth";
+import { mailConfigured } from "./mail";
 import { DEFAULTS, FLAT_CENTS, apiKeyFor, getWorkspace, monthSpendCents, type Settings } from "./settings";
 import { checkBudget, enqueue, estimateVideoCents, startWorker, type NewJob } from "./jobs";
 import { assetPath, checkAssetSig, getAsset, publicBase, saveAsset, sniffMime } from "./storage";
@@ -441,10 +442,7 @@ export async function handle(req: Request, path: string[]): Promise<Response> {
     startWorker();
     if (route === "health") return json({ ok: true });
     if (req.method === "GET" && path[0] === "assets" && path[1]) return serveAsset(req, url, path[1]);
-    if (req.method === "GET" && route === "auth/verify") {
-      const ok = await verifySignup(url.searchParams.get("token") || "");
-      return new Response(null, { status: 303, headers: { Location: ok ? "/" : "/login?link=expired" } });
-    }
+    if (req.method === "GET" && route === "auth/config") return json({ mail: mailConfigured() });
 
     const isJson = (req.headers.get("content-type") || "").includes("application/json");
     const body: Row = isJson ? await req.json().catch(() => ({})) : {};
@@ -455,6 +453,9 @@ export async function handle(req: Request, path: string[]): Promise<Response> {
       if (origin && host && new URL(origin).host !== host) return json({ error: "Cross-site request refused." }, 403);
     }
     if (req.method === "POST" && route === "auth/signup") return json(await signup(str(body.email, 200), str(body.password, 200), str(body.name, 100), publicBase() || url.origin));
+    if (req.method === "POST" && route === "auth/verify") return await verifySignup(str(body.email, 200), str(body.code, 12)), json({});
+    if (req.method === "POST" && route === "auth/forgot") return await forgotPassword(str(body.email, 200)), json({});
+    if (req.method === "POST" && route === "auth/reset") return await resetPassword(str(body.email, 200), str(body.code, 12), str(body.password, 200)), json({});
     if (req.method === "POST" && route === "auth/login") return await login(str(body.email, 200), str(body.password, 200)), json({});
     if (req.method === "POST" && route === "auth/logout") return await logout(), json({});
 

@@ -75,13 +75,56 @@ async function createAccount(email: string, name: string | null, passwordHash: s
   });
 }
 
+const CODE_MINUTES = 15;
+const CODE_TRIES = 5;
+const WRONG_CODE = "That code is not right or has expired. Check the email or send a new one.";
+
+/** Stores a fresh six-digit code for an address and returns it. Any earlier code for the same purpose stops working. */
+async function issueCode(purpose: string, email: string, payload: Record<string, unknown>): Promise<string> {
+  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
+  await sql`delete from email_codes where expires_at < now()`;
+  await sql`insert into email_codes (purpose, email, code_hash, payload, expires_at)
+            values (${purpose}, ${email}, ${sha(`${purpose}:${email}:${code}`)}, ${sql.json(payload as never)}, now() + ${CODE_MINUTES + " minutes"}::interval)
+            on conflict (purpose, email) do update set code_hash = excluded.code_hash, payload = excluded.payload, attempts = 0, expires_at = excluded.expires_at`;
+  return code;
+}
+
+/** Checks a code and uses it up. A wrong code counts against a small number of tries, after which the code is thrown away. */
+async function redeemCode(purpose: string, email: string, code: string): Promise<Record<string, unknown>> {
+  const [row] = await sql`update email_codes set attempts = attempts + 1
+    where purpose = ${purpose} and email = ${email} and expires_at > now() returning code_hash, attempts, payload`;
+  if (!row) throw new HttpError(400, WRONG_CODE);
+  const want = Buffer.from(row.code_hash);
+  const got = Buffer.from(sha(`${purpose}:${email}:${code.trim()}`));
+  if (!crypto.timingSafeEqual(want, got)) {
+    if (row.attempts >= CODE_TRIES) await sql`delete from email_codes where purpose = ${purpose} and email = ${email}`;
+    throw new HttpError(400, WRONG_CODE);
+  }
+  await sql`delete from email_codes where purpose = ${purpose} and email = ${email}`;
+  return row.payload as Record<string, unknown>;
+}
+
+const cleanEmail = (email: string) => {
+  email = email.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, "Enter a valid email address.");
+  return email;
+};
+
+async function mail(to: string, subject: string, text: string) {
+  try {
+    await sendMail(to, subject, text);
+  } catch (e) {
+    console.error("mail failed", e);
+    throw new HttpError(502, "We could not send the email. Try again in a minute.");
+  }
+}
+
 /**
- * Creates a studio. With mail on, the account is only created once the person opens the link sent to the address,
+ * Creates a studio. With mail on, the account is only created once the person types the code sent to the address,
  * and the answer is the same whether or not the address already has a studio, so the page gives nothing away.
  */
 export async function signup(email: string, password: string, name: string, base: string): Promise<{ verify: boolean }> {
-  email = email.trim().toLowerCase();
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, "Enter a valid email address.");
+  email = cleanEmail(email);
   if (password.length < 8) throw new HttpError(400, "Use a password of at least 8 characters.");
   const exists = (await sql`select 1 from users where email = ${email}`).length > 0;
   const hash = hashPassword(password);
@@ -90,30 +133,42 @@ export async function signup(email: string, password: string, name: string, base
     await startSession(await createAccount(email, name || null, hash));
     return { verify: false };
   }
-  try {
-    if (exists) {
-      await sendMail(email, "You already have a studio", `Someone tried to create a Short Drama Factory studio with this email address, and it already has one.\n\nSign in here: ${base}/login\n\nIf this was not you, you can ignore this message.`);
-    } else {
-      const token = crypto.randomBytes(32).toString("base64url");
-      await sql`delete from pending_signups where email = ${email} or expires_at < now()`;
-      await sql`insert into pending_signups (token_hash, email, name, password_hash, expires_at)
-                values (${sha(token)}, ${email}, ${name || null}, ${hash}, now() + interval '1 hour')`;
-      await sendMail(email, "Finish creating your studio", `Open this link to finish creating your Short Drama Factory studio:\n\n${base}/api/auth/verify?token=${token}\n\nThe link works for one hour. If you did not ask for this, you can ignore this message.`);
-    }
-  } catch (e) {
-    console.error("sign-up mail failed", e);
-    throw new HttpError(502, "We could not send the email. Try again in a minute.");
+  if (exists) {
+    await mail(email, "You already have a studio", `Someone tried to create a Short Drama Factory studio with this email address, and it already has one.\n\nSign in here: ${base}/login\n\nIf this was not you, you can ignore this message.`);
+  } else {
+    const code = await issueCode("signup", email, { name: name || null, hash });
+    await mail(email, `${code} is your Short Drama Factory code`, `Type this code to finish creating your studio:\n\n${code}\n\nIt works for ${CODE_MINUTES} minutes. If you did not ask for this, you can ignore this message.`);
   }
   return { verify: true };
 }
 
-/** Finishes a sign-up from the emailed link. Returns false when the link is unknown, used or expired. */
-export async function verifySignup(token: string): Promise<boolean> {
-  const [p] = await sql`delete from pending_signups where token_hash = ${sha(token)} and expires_at > now() returning email, name, password_hash`;
-  if (!p) return false;
-  const [taken] = await sql`select id from users where email = ${p.email}`;
-  await startSession(taken ? taken.id : await createAccount(p.email, p.name, p.password_hash));
-  return true;
+/** Finishes a sign-up with the emailed code. */
+export async function verifySignup(email: string, code: string) {
+  email = cleanEmail(email);
+  const p = await redeemCode("signup", email, code);
+  const [taken] = await sql`select id from users where email = ${email}`;
+  await startSession(taken ? taken.id : await createAccount(email, (p.name as string) ?? null, String(p.hash)));
+}
+
+/** Sends a reset code when the address has a studio. The answer is the same either way. */
+export async function forgotPassword(email: string) {
+  if (!mailConfigured()) throw new HttpError(400, "Password reset is not available on this server yet.");
+  email = cleanEmail(email);
+  const [u] = await sql`select id from users where email = ${email}`;
+  if (!u) return;
+  const code = await issueCode("reset", email, {});
+  await mail(email, `${code} is your Short Drama Factory code`, `Type this code to set a new password:\n\n${code}\n\nIt works for ${CODE_MINUTES} minutes. If you did not ask for this, you can ignore this message and your password stays the same.`);
+}
+
+/** Sets a new password with the emailed code, signs every other device out and signs this one in. */
+export async function resetPassword(email: string, code: string, password: string) {
+  email = cleanEmail(email);
+  if (password.length < 8) throw new HttpError(400, "Use a password of at least 8 characters.");
+  await redeemCode("reset", email, code);
+  const [u] = await sql`update users set password_hash = ${hashPassword(password)} where email = ${email} returning id`;
+  if (!u) throw new HttpError(400, WRONG_CODE);
+  await sql`delete from sessions where user_id = ${u.id}`;
+  await startSession(u.id);
 }
 
 export async function login(email: string, password: string) {

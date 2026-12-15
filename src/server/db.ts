@@ -149,12 +149,15 @@ create index if not exists takes_shot_idx on takes(shot_id);
 alter table workspaces add column if not exists fal_key_enc text;
 alter table takes add column if not exists direction text not null default '';
 alter table jobs add column if not exists dismissed boolean not null default false;
-create table if not exists pending_signups (
-  token_hash text primary key,
+drop table if exists pending_signups;
+create table if not exists email_codes (
+  purpose text not null,
   email text not null,
-  name text,
-  password_hash text not null,
-  expires_at timestamptz not null
+  code_hash text not null,
+  attempts int not null default 0,
+  payload jsonb not null default '{}',
+  expires_at timestamptz not null,
+  primary key (purpose, email)
 );
 `;
 
