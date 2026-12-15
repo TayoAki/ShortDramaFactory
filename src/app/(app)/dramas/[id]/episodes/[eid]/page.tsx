@@ -56,26 +56,10 @@ export default function EpisodePage({ params }: { params: Promise<{ id: string; 
   const patch = (path: string, body: Row) => a.run(async () => { await api(path, { method: "PATCH", body }); await mutate(); });
   const run = (title: string, body: Row, note?: string) => setAsk({ title, body, note });
 
-  return (
-    <div className="mx-auto max-w-[1400px]">
-      <Link href={`/dramas/${id}`} className="text-sm text-dim hover:text-ink">← {data.drama.title}</Link>
-      <header className="mt-3 flex flex-wrap items-start gap-x-6 gap-y-3">
-        <div className="min-w-0 flex-1 basis-80">
-          <div className="font-mono text-xs text-dim">EPISODE {String(ep.number).padStart(2, "0")} · {shots.length} shots · {total}s planned</div>
-          <AutoText value={ep.title} onSave={(v) => patch(key, { title: v })} className="!border-transparent !bg-transparent !px-0 !text-2xl font-semibold tracking-tight hover:!border-line focus:!px-3" />
-          {ep.synopsis && <p className="max-w-2xl text-sm text-dim">{ep.synopsis}</p>}
-        </div>
-        <div className="w-full sm:w-80">
-          <Field label="Moving shots run on">
-            <Select value={ep.video_model ?? ""} onChange={(e) => patch(key, { video_model: e.target.value })}>
-              <option value="">Studio default ({settings?.settings.video_model ?? "…"})</option>
-              {(settings?.videoModels ?? []).map((m: Row) => <option key={m.id} value={m.id}>{m.name} · ~{money(m.cents)}/s</option>)}
-            </Select>
-          </Field>
-        </div>
-      </header>
-
-      <div className="mt-5 grid gap-3 rounded-xl border border-line bg-panel p-4">
+  const makingPanel = (
+    <>
+      <div data-region="making" className="mt-5 grid gap-3 rounded-xl border border-line bg-panel p-4">
+        <h2 className="text-sm font-semibold">Make the episode</h2>
         <Field label="Brief for the writer">
           <AutoText rows={2} value={ep.brief} onSave={(v) => patch(key, { brief: v })} placeholder="75 seconds, two people, one room and one surprise." />
         </Field>
@@ -131,6 +115,27 @@ export default function EpisodePage({ params }: { params: Promise<{ id: string; 
           )}
         </div>
       )}
+    </>
+  );
+
+  return (
+    <div className="mx-auto max-w-[1400px]">
+      <Link href={`/dramas/${id}`} className="text-sm text-dim hover:text-ink">← {data.drama.title}</Link>
+      <header className="mt-3 flex flex-wrap items-start gap-x-6 gap-y-3">
+        <div className="min-w-0 flex-1 basis-80">
+          <div className="font-mono text-xs text-dim">EPISODE {String(ep.number).padStart(2, "0")} · {shots.length} shots · {total}s planned</div>
+          <AutoText value={ep.title} onSave={(v) => patch(key, { title: v })} className="!border-transparent !bg-transparent !px-0 !text-2xl font-semibold tracking-tight hover:!border-line focus:!px-3" />
+          {ep.synopsis && <p className="max-w-2xl text-sm text-dim">{ep.synopsis}</p>}
+        </div>
+        <div className="w-full sm:w-80">
+          <Field label="Moving shots run on">
+            <Select value={ep.video_model ?? ""} onChange={(e) => patch(key, { video_model: e.target.value })}>
+              <option value="">Studio default ({settings?.settings.video_model ?? "…"})</option>
+              {(settings?.videoModels ?? []).map((m: Row) => <option key={m.id} value={m.id}>{m.name} · ~{money(m.cents)}/s</option>)}
+            </Select>
+          </Field>
+        </div>
+      </header>
 
       <div role="tablist" data-region="views" className="mt-6 flex items-center gap-1 border-b border-line">
         {(["Storyboard", "Takes"] as const).map((v) => (
@@ -145,8 +150,11 @@ export default function EpisodePage({ params }: { params: Promise<{ id: string; 
         <div className="mt-5">
           <Storyboard episode={eid} shots={shots} takes={byShot} characters={data.characters} mutate={mutate} patch={patch} onOpen={(sid) => { setSel(sid); setView("Takes"); }}
             scripting={scripting} onScript={() => run("Write script from pictures", { action: "script" }, "The writer looks at each shot's picture, in order, and fills in what is still empty: what happens, the line, who speaks and how. Text you already wrote stays.")} />
+          {makingPanel}
         </div>
       ) : (
+        <>
+        {makingPanel}
         <div className="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
           <section>
             <div className="mb-2 flex items-center gap-2">
@@ -161,6 +169,7 @@ export default function EpisodePage({ params }: { params: Promise<{ id: string; 
           </section>
           {shot && <ShotPlan key={shot.id} shot={shot} shots={shots} onSelect={setSel} takes={byShot[shot.id] ?? []} data={data} patch={patch} mutate={mutate} run={run} busy={(k) => data.jobs.some((j: Row) => j.shot_id === shot.id && j.type === `shot_${k}`)} />}
         </div>
+        </>
       )}
 
       {ask && <SpendDialog episode={eid} ask={ask} onClose={() => setAsk(null)} onDone={() => mutate()} />}

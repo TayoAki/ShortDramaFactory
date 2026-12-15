@@ -18,7 +18,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen md:grid md:grid-cols-[220px_1fr]">
       <aside className="sticky top-0 z-30 flex items-center gap-1 border-b border-line bg-panel px-3 py-2 md:h-screen md:flex-col md:items-stretch md:gap-0 md:border-b-0 md:border-r md:px-3 md:py-5">
-        <Link href="/" className="mr-2 flex items-center gap-2.5 px-2 md:mb-6 md:mr-0">
+        <Link href="/" className="mr-1 flex items-center gap-2.5 px-1 md:mb-6 md:mr-0 md:px-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/icon.svg" alt="" className="size-7" />
           <span className="hidden text-sm font-semibold leading-tight md:block">Short Drama<br />Factory</span>
@@ -27,7 +27,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           {NAV.map((n) => {
             const on = n.href === "/" ? path === "/" : path.startsWith(n.href);
             return (
-              <Link key={n.href} href={n.href} aria-current={on ? "page" : undefined} className={cx("rounded-md px-3 py-2 text-sm font-medium", on ? "bg-raised text-ink" : "text-dim hover:text-ink")}>
+              <Link key={n.href} href={n.href} aria-current={on ? "page" : undefined} className={cx("rounded-md px-2.5 py-2 text-sm font-medium md:px-3", on ? "bg-raised text-ink" : "text-dim hover:text-ink")}>
                 {n.label}
               </Link>
             );
@@ -46,9 +46,10 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           )}
           <div className="px-1 md:mt-3">
             <div className="hidden truncate text-xs text-dim md:block">{data?.user?.email}</div>
-            <div className="flex items-center gap-3 md:mt-1.5">
+            <div className="flex items-center gap-2.5 md:mt-1.5 md:gap-3">
               <button className="whitespace-nowrap text-xs text-dim hover:text-ink" onClick={() => { const dark = document.documentElement.classList.toggle("dark"); try { localStorage.setItem("sdf_theme", dark ? "dark" : "light"); } catch {} }}>
-                Light / dark
+                <span className="md:hidden">Theme</span>
+                <span className="hidden md:inline">Light / dark</span>
               </button>
               <button className="whitespace-nowrap text-xs text-dim hover:text-ink md:ml-auto" onClick={async () => { await api("auth/logout", { method: "POST" }); window.location.href = "/login"; }}>
                 Sign out
