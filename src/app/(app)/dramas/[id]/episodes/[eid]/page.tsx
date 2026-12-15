@@ -237,93 +237,100 @@ function ShotRow({ s, takes, characters, active, onClick }: { s: Row; takes: Row
 function ShotPlan({ shot, takes, data, patch, mutate, run, busy }: { shot: Row; takes: Row[]; data: Row; patch: (path: string, body: Row) => Promise<boolean>; mutate: () => Promise<unknown>; run: (title: string, body: Row, note?: string) => void; busy: (k: string) => boolean }) {
   const p = (body: Row) => patch(`shots/${shot.id}`, body);
   const [moods, setMoods] = useState("");
+  // An approved shot opens on its pictures; a draft opens on the plan, which is what still needs work.
+  const [tab, setTab] = useState<string>(shot.approved ? "image" : "plan");
   const ids: string[] = shot.character_ids;
   const one = { shotIds: [shot.id] };
+  const shown = KINDS.filter(([kind]) => !((kind === "voice" || kind === "lipsync") && !shot.line && !takes.some((t) => t.kind === kind)));
+  const list = takes.filter((t) => t.kind === tab);
+  const finished = (kind: string) => takes.filter((t) => t.kind === kind && t.status === "done").length;
   return (
-    <section className="min-w-0 space-y-4">
-      <div className="rounded-xl border border-line bg-panel p-4">
-        <div className="mb-3 flex items-center gap-2">
-          <h2 className="text-sm font-semibold">Shot {shot.idx} plan</h2>
-          <Button small kind="danger" className="ml-auto" onClick={async () => { if (confirm(`Delete shot ${shot.idx} and its takes?`)) { await api(`shots/${shot.id}`, { method: "DELETE" }); await mutate(); } }}>Delete</Button>
-          <Button small kind={shot.approved ? "plain" : "primary"} onClick={() => p({ approved: !shot.approved })}>{shot.approved ? "Approved ✓" : "Approve"}</Button>
-        </div>
-        <div className="grid gap-3">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <Field label="Framing">
-              <Select value={shot.framing} onChange={(e) => p({ framing: e.target.value })}>
-                {!FRAMINGS.includes(shot.framing) && <option value={shot.framing}>{shot.framing || "Choose…"}</option>}
-                {FRAMINGS.map((f) => <option key={f}>{f}</option>)}
-              </Select>
-            </Field>
-            <Field label="Seconds">
-              <Select value={shot.seconds} onChange={(e) => p({ seconds: Number(e.target.value) })}>
-                {Array.from({ length: 14 }, (_, i) => i + 2).map((n) => <option key={n}>{n}</option>)}
-              </Select>
-            </Field>
-            <Field label="Place, from Memory">
-              <Select value={shot.place_id ?? ""} onChange={(e) => p({ place_id: e.target.value || null })}>
-                <option value="">None</option>
-                {data.places.map((m: Row) => <option key={m.id} value={m.id}>{m.name}</option>)}
-              </Select>
-            </Field>
-          </div>
-          {data.characters.length > 0 && (
-            <div>
-              <span className="mb-1 block text-xs font-medium text-dim">Who is in the shot</span>
-              <div className="flex flex-wrap gap-1.5">
-                {data.characters.map((c: Row) => {
-                  const on = ids.includes(c.id);
-                  return (
-                    <button key={c.id} aria-pressed={on} onClick={() => p({ character_ids: on ? ids.filter((x) => x !== c.id) : [...ids, c.id] })} className={cx("rounded-full border px-3 py-1 text-xs font-medium", on ? "border-accent bg-accent/15 text-accent" : "border-line text-dim hover:text-ink")}>
-                      {c.name}{on && !c.sheet_asset_id ? " · no sheet" : ""}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-          <Field label="The picture"><AutoText rows={3} value={shot.picture} onSave={(v) => p({ picture: v })} placeholder="Who is where in the frame, pose, expression, light." /></Field>
-          <Field label="What moves"><AutoText rows={2} value={shot.motion} onSave={(v) => p({ motion: v })} placeholder="She slides the key across the counter. Slow push in." /></Field>
-          <div className="grid gap-3 sm:grid-cols-[160px_1fr]">
-            <Field label="Who speaks">
-              <Select value={shot.speaker_id ?? ""} onChange={(e) => p({ speaker_id: e.target.value || null })}>
-                <option value="">No one</option>
-                {data.characters.map((c: Row) => <option key={c.id} value={c.id}>{c.name}{c.voice ? "" : " (no voice)"}</option>)}
-              </Select>
-            </Field>
-            <Field label="The line"><AutoText value={shot.line} onSave={(v) => p({ line: v })} placeholder="The keys are yours." /></Field>
-          </div>
-          <Field label="How to say it"><AutoText value={shot.delivery} onSave={(v) => p({ delivery: v })} placeholder="Polite, holding back tears" /></Field>
-        </div>
+    <section data-region="shot" className="min-w-0 rounded-xl border border-line bg-panel">
+      <div className="flex items-center gap-2 px-4 pt-4">
+        <h2 className="text-sm font-semibold">Shot {shot.idx} plan</h2>
+        <Button small kind="danger" className="ml-auto" onClick={async () => { if (confirm(`Delete shot ${shot.idx} and its takes?`)) { await api(`shots/${shot.id}`, { method: "DELETE" }); await mutate(); } }}>Delete</Button>
+        <Button small kind={shot.approved ? "plain" : "primary"} onClick={() => p({ approved: !shot.approved })}>{shot.approved ? "Approved ✓" : "Approve"}</Button>
       </div>
-
-      {KINDS.map(([kind, label]) => {
-        const list = takes.filter((t) => t.kind === kind);
-        const needsLine = (kind === "voice" || kind === "lipsync") && !shot.line;
-        if (needsLine && !list.length) return null;
-        return (
-          <div key={kind} className="rounded-xl border border-line bg-panel p-4">
+      <div role="tablist" data-region="shot-tabs" className="mt-2 flex gap-1 overflow-x-auto border-b border-line px-2">
+        {shown.map(([kind, label]) => (
+          <button key={kind} role="tab" aria-selected={tab === kind} onClick={() => setTab(kind)} className={cx("-mb-px whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium", tab === kind ? "border-accent text-ink" : "border-transparent text-dim hover:text-ink")}>
+            {label} <span className="ml-1 text-xs text-dim">{finished(kind)}</span>
+          </button>
+        ))}
+        <button role="tab" aria-selected={tab === "plan"} onClick={() => setTab("plan")} className={cx("-mb-px whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium", tab === "plan" ? "border-accent text-ink" : "border-transparent text-dim hover:text-ink")}>Plan</button>
+      </div>
+      <div role="tabpanel" className="p-4">
+        {tab === "plan" ? (
+          <div className="grid gap-3">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <Field label="Framing">
+                <Select value={shot.framing} onChange={(e) => p({ framing: e.target.value })}>
+                  {!FRAMINGS.includes(shot.framing) && <option value={shot.framing}>{shot.framing || "Choose…"}</option>}
+                  {FRAMINGS.map((f) => <option key={f}>{f}</option>)}
+                </Select>
+              </Field>
+              <Field label="Seconds">
+                <Select value={shot.seconds} onChange={(e) => p({ seconds: Number(e.target.value) })}>
+                  {Array.from({ length: 14 }, (_, i) => i + 2).map((n) => <option key={n}>{n}</option>)}
+                </Select>
+              </Field>
+              <Field label="Place, from Memory">
+                <Select value={shot.place_id ?? ""} onChange={(e) => p({ place_id: e.target.value || null })}>
+                  <option value="">None</option>
+                  {data.places.map((m: Row) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                </Select>
+              </Field>
+            </div>
+            {data.characters.length > 0 && (
+              <div>
+                <span className="mb-1 block text-xs font-medium text-dim">Who is in the shot</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {data.characters.map((c: Row) => {
+                    const on = ids.includes(c.id);
+                    return (
+                      <button key={c.id} aria-pressed={on} onClick={() => p({ character_ids: on ? ids.filter((x) => x !== c.id) : [...ids, c.id] })} className={cx("rounded-full border px-3 py-1 text-xs font-medium", on ? "border-accent bg-accent/15 text-accent" : "border-line text-dim hover:text-ink")}>
+                        {c.name}{on && !c.sheet_asset_id ? " · no sheet" : ""}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            <Field label="The picture"><AutoText rows={3} value={shot.picture} onSave={(v) => p({ picture: v })} placeholder="Who is where in the frame, pose, expression, light." /></Field>
+            <Field label="What moves"><AutoText rows={2} value={shot.motion} onSave={(v) => p({ motion: v })} placeholder="She slides the key across the counter. Slow push in." /></Field>
+            <div className="grid gap-3 sm:grid-cols-[160px_1fr]">
+              <Field label="Who speaks">
+                <Select value={shot.speaker_id ?? ""} onChange={(e) => p({ speaker_id: e.target.value || null })}>
+                  <option value="">No one</option>
+                  {data.characters.map((c: Row) => <option key={c.id} value={c.id}>{c.name}{c.voice ? "" : " (no voice)"}</option>)}
+                </Select>
+              </Field>
+              <Field label="The line"><AutoText value={shot.line} onSave={(v) => p({ line: v })} placeholder="The keys are yours." /></Field>
+            </div>
+            <Field label="How to say it"><AutoText value={shot.delivery} onSave={(v) => p({ delivery: v })} placeholder="Polite, holding back tears" /></Field>
+          </div>
+        ) : (
+          <>
             <div className="mb-3 flex flex-wrap items-center gap-2">
-              <h3 className="text-sm font-semibold">{label}</h3>
-              <span className="text-xs text-dim">{list.filter((t) => t.status === "done").length === 1 ? "1 take" : `${list.filter((t) => t.status === "done").length} takes`}</span>
+              <span className="text-xs text-dim">{finished(tab) === 1 ? "1 take" : `${finished(tab)} takes`}</span>
               <div className="ml-auto flex items-center gap-2">
-                {kind === "voice" && <input value={moods} onChange={(e) => setMoods(e.target.value)} placeholder="Moods, comma separated" aria-label="Moods for new voice takes" className="h-7 w-48 rounded-md border border-line bg-bg px-2 text-xs focus:border-accent focus:outline-none" />}
-                {kind === "image" && <Button small busy={busy(kind)} onClick={() => run(`Pictures for shot ${shot.idx}`, { action: "images", takes: 2, ...one })}>Make 2</Button>}
-                {kind === "video" && <Button small busy={busy(kind)} onClick={() => run(`Animate shot ${shot.idx}`, { action: "videos", takes: 2, ...one })}>Animate twice</Button>}
-                {kind === "voice" && <Button small busy={busy(kind)} onClick={() => run(`Voice for shot ${shot.idx}`, { action: "voices", moods: moods.split(",").map((m) => m.trim()).filter(Boolean), ...one })}>Record</Button>}
-                {kind === "lipsync" && <Button small busy={busy(kind)} onClick={() => run(`Lip-sync shot ${shot.idx}`, { action: "lipsync", ...one })}>Lip-sync</Button>}
+                {tab === "voice" && <input value={moods} onChange={(e) => setMoods(e.target.value)} placeholder="Moods, comma separated" aria-label="Moods for new voice takes" className="h-7 w-48 rounded-md border border-line bg-bg px-2 text-xs focus:border-accent focus:outline-none" />}
+                {tab === "image" && <Button small busy={busy(tab)} onClick={() => run(`Pictures for shot ${shot.idx}`, { action: "images", takes: 2, ...one })}>Make 2</Button>}
+                {tab === "video" && <Button small busy={busy(tab)} onClick={() => run(`Animate shot ${shot.idx}`, { action: "videos", takes: 2, ...one })}>Animate twice</Button>}
+                {tab === "voice" && <Button small busy={busy(tab)} onClick={() => run(`Voice for shot ${shot.idx}`, { action: "voices", moods: moods.split(",").map((m) => m.trim()).filter(Boolean), ...one })}>Record</Button>}
+                {tab === "lipsync" && <Button small busy={busy(tab)} onClick={() => run(`Lip-sync shot ${shot.idx}`, { action: "lipsync", ...one })}>Lip-sync</Button>}
               </div>
             </div>
             {list.length === 0 ? (
-              <p className="text-sm text-dim">{kind === "image" ? "No pictures yet. Start here: a picture is quick to fix and a video is not." : kind === "video" ? "No videos yet. They start from the picked picture." : kind === "voice" ? "No voice takes yet. Add moods to hear the line more than one way." : "No lip-sync yet. It needs a picture and a voice take."}</p>
+              <p className="text-sm text-dim">{tab === "image" ? "No pictures yet. Start here: a picture is quick to fix and a video is not." : tab === "video" ? "No videos yet. They start from the picked picture." : tab === "voice" ? "No voice takes yet. Add moods to hear the line more than one way." : "No lip-sync yet. It needs a picture and a voice take."}</p>
             ) : (
-              <div className={cx("grid gap-3", kind === "voice" ? "grid-cols-1" : "grid-cols-2 sm:grid-cols-3")}>
+              <div className={cx("grid gap-3", tab === "voice" ? "grid-cols-1" : "grid-cols-2 sm:grid-cols-3")}>
                 {list.map((t) => <Take key={t.id} t={t} mutate={mutate} />)}
               </div>
             )}
-          </div>
-        );
-      })}
+          </>
+        )}
+      </div>
     </section>
   );
 }
