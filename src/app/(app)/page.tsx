@@ -42,18 +42,47 @@ export default function Monitor() {
         </div>
       </section>
 
-      {data.toPick.length > 0 && (
-        <section>
-          <h2 className="mb-3 text-sm font-semibold">Waiting for your pick</h2>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {data.toPick.map((e: { episode_id: string; drama_id: string; number: number; title: string; drama: string; shots: number }) => (
-              <Link key={e.episode_id} href={`/dramas/${e.drama_id}/episodes/${e.episode_id}`} className="rounded-xl border border-line bg-panel p-4 hover:border-accent">
-                <div className="text-xs text-dim">{e.drama}</div>
-                <div className="font-medium">Episode {e.number} · {e.title}</div>
-                <div className="mt-1 text-sm text-accent">{e.shots} {e.shots === 1 ? "shot has" : "shots have"} more than one take</div>
-              </Link>
-            ))}
+      {(data.failed.length > 0 || data.toPick.length > 0) && (
+        <section data-region="needs-you" className="rounded-xl border border-line bg-panel p-4">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-semibold">Needs you</h2>
+            <Chip tone={data.failed.length ? "bad" : "accent"}>{data.failed.length + data.toPick.length}</Chip>
           </div>
+          {data.failed.length > 0 && (
+            <div data-region="failed" className="mt-3">
+              <h3 className="mb-2 text-xs font-medium text-dim">Failed</h3>
+              <ul className="divide-y divide-line rounded-lg border border-line bg-bg">
+                {data.failed.map((j: Job & { number: number | null; title: string | null; drama: string | null }) => (
+                  <li key={j.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
+                    <div className="min-w-0 flex-1 basis-72">
+                      <div className="flex flex-wrap items-baseline gap-x-2">
+                        <span className="text-sm font-medium">{j.label}</span>
+                        {j.drama && <span className="text-xs text-dim">{j.drama}{j.number ? ` · Episode ${j.number}` : ""}</span>}
+                        <span className="text-xs text-dim">{j.finished_at ? ago(j.finished_at) : ""}</span>
+                      </div>
+                      {j.error && <p className="mt-0.5 text-sm text-bad">{j.error}</p>}
+                    </div>
+                    {link(j) && <Link href={link(j)!} className="inline-flex h-7 items-center rounded-md border border-line bg-raised px-2.5 text-xs font-medium hover:border-dim">{j.episode_id ? "Open episode" : "Open drama"}</Link>}
+                    <Button small kind="ghost" onClick={() => act(`jobs/${j.id}/dismiss`)}>Dismiss</Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {data.toPick.length > 0 && (
+            <div className="mt-3">
+              <h3 className="mb-2 text-xs font-medium text-dim">Waiting for your pick</h3>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {data.toPick.map((e: { episode_id: string; drama_id: string; number: number; title: string; drama: string; shots: number }) => (
+                  <Link key={e.episode_id} href={`/dramas/${e.drama_id}/episodes/${e.episode_id}`} className="rounded-lg border border-line bg-bg p-3 hover:border-accent">
+                    <div className="text-xs text-dim">{e.drama}</div>
+                    <div className="font-medium">Episode {e.number} · {e.title}</div>
+                    <div className="mt-1 text-sm text-accent">{e.shots} {e.shots === 1 ? "shot has" : "shots have"} more than one take</div>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
         </section>
       )}
 

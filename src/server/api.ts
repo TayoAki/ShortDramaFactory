@@ -146,7 +146,11 @@ const routes: [string, RegExp, Handler][] = [
     const active = await sql`select id, type, label, status, progress, detail, est_cents::float, created_at, started_at, episode_id, drama_id
       from jobs where workspace_id = ${c.ws} and status in ('queued','running') order by status desc, created_at limit 200`;
     const recent = await sql`select id, type, label, status, error, cost_cents::float, finished_at, episode_id, drama_id
-      from jobs where workspace_id = ${c.ws} and status in ('done','failed','canceled') order by finished_at desc nulls last limit 40`;
+      from jobs where workspace_id = ${c.ws} and (status in ('done','canceled') or (status = 'failed' and dismissed)) order by finished_at desc nulls last limit 40`;
+    // Failures stay at the top of the Monitor until the person dismisses them.
+    const failed = await sql`select j.id, j.label, j.error, j.finished_at, j.episode_id, j.drama_id, e.number, e.title, d.title as drama
+      from jobs j left join episodes e on e.id = j.episode_id left join dramas d on d.id = j.drama_id
+      where j.workspace_id = ${c.ws} and j.status = 'failed' and not j.dismissed order by j.finished_at desc nulls last limit 20`;
     const [counts] = await sql`select
         count(*) filter (where status = 'done' and finished_at > now() - interval '24 hours')::int as done_24h,
         count(*) filter (where status = 'failed' and finished_at > now() - interval '24 hours')::int as failed_24h
@@ -171,7 +175,7 @@ const routes: [string, RegExp, Handler][] = [
       episode: written ? { id: written.id, dramaId: written.drama_id } : null,
       exported: exported.n > 0,
     };
-    return { active, recent, counts, toPick, setup, budget: w.monthly_budget_cents, ...(await monthSpendCents(c.ws)) };
+    return { active, recent, counts, toPick, failed, setup, budget: w.monthly_budget_cents, ...(await monthSpendCents(c.ws)) };
   }],
 
   ["GET", /^dramas$/, async (c) => ({
@@ -344,6 +348,10 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", /^jobs\/([^/]+)\/cancel$/, async (c) => {
     const [j] = await sql`update jobs set status = 'canceled', finished_at = now() where id = ${c.p[0]} and workspace_id = ${c.ws} and status in ('queued','running') returning payload`;
     if (j?.payload?.takeId) await sql`delete from takes where id = ${j.payload.takeId} and asset_id is null`;
+    return {};
+  }],
+  ["POST", /^jobs\/([^/]+)\/dismiss$/, async (c) => {
+    await sql`update jobs set dismissed = true where id = ${c.p[0]} and workspace_id = ${c.ws} and status = 'failed'`;
     return {};
   }],
   ["POST", /^jobs\/cancel-all$/, async (c) => {
