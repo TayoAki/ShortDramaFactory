@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-bg: #0c0d10;
+  --color-panel: #15171c;
+  --color-raised: #1c1f26;
+  --color-line: #2a2e38;
+  --color-ink: #eceef2;
+  --color-dim: #9197a6;
+  --color-accent: #f2b544;
+  --color-accent-ink: #1a1203;
+  --color-good: #5fcf8a;
+  --color-bad: #f0716a;
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+html { color-scheme: dark; }
+body { background: var(--color-bg); color: var(--color-ink); font-family: var(--font-sans); }
+::selection { background: color-mix(in srgb, var(--color-accent) 40%, transparent); }
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+* { scrollbar-color: var(--color-line) transparent; }
+
+@keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+.working {
+  background: linear-gradient(100deg, var(--color-raised) 30%, #262a34 50%, var(--color-raised) 70%);
+  background-size: 200% 100%;
+  animation: shimmer 1.6s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .working { animation: none; } }

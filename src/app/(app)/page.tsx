@@ -1,0 +1,133 @@
+"use client";
+import Link from "next/link";
+import { api, money, refresh, useApi } from "@/lib/client";
+import { Bar, Button, Chip, Empty } from "@/components/ui";
+
+type Job = { id: string; label: string; status: string; progress: number; detail: string; est_cents: number; cost_cents: number; error: string | null; finished_at: string; started_at: string | null; episode_id: string | null; drama_id: string | null };
+
+const link = (j: Job) => (j.episode_id && j.drama_id ? `/dramas/${j.drama_id}/episodes/${j.episode_id}` : j.drama_id ? `/dramas/${j.drama_id}` : null);
+const ago = (iso: string) => {
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  return s < 60 ? "just now" : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : `${Math.floor(s / 86400)} d ago`;
+};
+
+export default function Monitor() {
+  const { data } = useApi("monitor", 2500);
+  if (!data) return <p className="text-sm text-dim">Loading the control room…</p>;
+  const running: Job[] = data.active.filter((j: Job) => j.status === "running");
+  const queued: Job[] = data.active.filter((j: Job) => j.status === "queued");
+  const queuedCost = queued.reduce((a, j) => a + j.est_cents, 0);
+  const used = data.spent + data.pending;
+  const act = async (path: string) => { await api(path, { method: "POST" }); await refresh("monitor"); };
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-8">
+      <header>
+        <h1 className="text-2xl font-semibold tracking-tight">Monitor</h1>
+        <p className="mt-1 text-sm text-dim">What the studio is making right now, what is waiting, and what it has cost.</p>
+      </header>
+
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Making now" value={String(running.length)} />
+        <Stat label="Waiting in line" value={String(queued.length)} sub={queued.length ? `about ${money(queuedCost)}` : undefined} />
+        <Stat label="Finished, last 24 h" value={String(data.counts.done_24h)} sub={data.counts.failed_24h ? `${data.counts.failed_24h} failed` : undefined} bad={data.counts.failed_24h > 0} />
+        <div className="rounded-xl border border-line bg-panel p-4">
+          <div className="text-xs text-dim">Spent this month</div>
+          <div className="mt-1 font-mono text-2xl">{money(data.spent)}</div>
+          <div className="my-2"><Bar value={data.budget ? used / data.budget : 0} tone={used > data.budget * 0.9 ? "bad" : "accent"} /></div>
+          <div className="text-xs text-dim">{money(data.budget)} budget{data.pending > 0 ? `, ${money(data.pending)} in progress` : ""}</div>
+        </div>
+      </section>
+
+      {data.toPick.length > 0 && (
+        <section>
+          <h2 className="mb-3 text-sm font-semibold">Waiting for your pick</h2>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {data.toPick.map((e: { episode_id: string; drama_id: string; number: number; title: string; drama: string; shots: number }) => (
+              <Link key={e.episode_id} href={`/dramas/${e.drama_id}/episodes/${e.episode_id}`} className="rounded-xl border border-line bg-panel p-4 hover:border-accent">
+                <div className="text-xs text-dim">{e.drama}</div>
+                <div className="font-medium">Episode {e.number} · {e.title}</div>
+                <div className="mt-1 text-sm text-accent">{e.shots} {e.shots === 1 ? "shot has" : "shots have"} more than one take</div>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section>
+        <h2 className="mb-3 text-sm font-semibold">Making now</h2>
+        {running.length === 0 ? (
+          <Empty title="Nothing is rendering">Queue pictures, videos or voices from an episode and they show up here while they run.</Empty>
+        ) : (
+          <ul className="space-y-2">
+            {running.map((j) => (
+              <li key={j.id} className="rounded-xl border border-line bg-panel p-4">
+                <div className="flex items-center gap-3">
+                  <JobName j={j} />
+                  <span className="ml-auto text-xs text-dim">{j.detail || "Working"}</span>
+                  <Button small kind="ghost" onClick={() => act(`jobs/${j.id}/cancel`)}>Stop</Button>
+                </div>
+                <div className="mt-3">{j.progress > 0 ? <Bar value={j.progress} /> : <div className="working h-1.5 rounded-full" />}</div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {queued.length > 0 && (
+        <section>
+          <div className="mb-3 flex items-center">
+            <h2 className="text-sm font-semibold">Waiting in line</h2>
+            <Button small kind="danger" className="ml-auto" onClick={() => act("jobs/cancel-all")}>Clear the line</Button>
+          </div>
+          <ul className="divide-y divide-line rounded-xl border border-line bg-panel">
+            {queued.slice(0, 30).map((j) => (
+              <li key={j.id} className="flex items-center gap-3 px-4 py-2.5">
+                <JobName j={j} />
+                <span className="ml-auto font-mono text-xs text-dim">{j.est_cents ? `~${money(j.est_cents)}` : "free"}</span>
+                <Button small kind="ghost" onClick={() => act(`jobs/${j.id}/cancel`)}>Remove</Button>
+              </li>
+            ))}
+            {queued.length > 30 && <li className="px-4 py-2.5 text-sm text-dim">and {queued.length - 30} more</li>}
+          </ul>
+        </section>
+      )}
+
+      <section>
+        <h2 className="mb-3 text-sm font-semibold">Recent</h2>
+        {data.recent.length === 0 ? (
+          <p className="text-sm text-dim">Finished and failed jobs will be listed here.</p>
+        ) : (
+          <ul className="divide-y divide-line rounded-xl border border-line bg-panel">
+            {data.recent.map((j: Job) => (
+              <li key={j.id} className="px-4 py-2.5">
+                <div className="flex items-center gap-3">
+                  <JobName j={j} />
+                  <Chip tone={j.status === "done" ? "good" : j.status === "failed" ? "bad" : "dim"}>{j.status === "done" ? "Done" : j.status === "failed" ? "Failed" : "Stopped"}</Chip>
+                  <span className="ml-auto font-mono text-xs text-dim">{j.cost_cents ? money(j.cost_cents) : ""}</span>
+                  <span className="w-20 text-right text-xs text-dim">{j.finished_at ? ago(j.finished_at) : ""}</span>
+                </div>
+                {j.error && <p className="mt-1 text-sm text-bad">{j.error}</p>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function JobName({ j }: { j: Job }) {
+  const href = link(j);
+  return href ? <Link href={href} className="truncate text-sm font-medium hover:text-accent">{j.label}</Link> : <span className="truncate text-sm font-medium">{j.label}</span>;
+}
+
+function Stat({ label, value, sub, bad }: { label: string; value: string; sub?: string; bad?: boolean }) {
+  return (
+    <div className="rounded-xl border border-line bg-panel p-4">
+      <div className="text-xs text-dim">{label}</div>
+      <div className="mt-1 font-mono text-2xl">{value}</div>
+      {sub && <div className={bad ? "mt-1 text-xs text-bad" : "mt-1 text-xs text-dim"}>{sub}</div>}
+    </div>
+  );
+}
