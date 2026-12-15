@@ -45,6 +45,19 @@ async function addUploadedPicture(ws: string, shotId: string, file: File) {
   await sql`insert into takes (workspace_id, shot_id, kind, status, asset_id, picked, model) values (${ws}, ${shotId}, 'image', 'done', ${assetId}, true, 'upload')`;
 }
 
+/** Starting structures for a storyboard: each panel gets a prompt for what it should show, a framing and a length. */
+export const TEMPLATES: { key: string; name: string; about: string; panels: [string, string, number][] }[] = [
+  { key: "surprise", name: "One room, one surprise", about: "Six panels for a single scene that ends on a turn.", panels: [
+    ["Hook: open on the problem, mid-action", "medium", 4], ["Who wants what", "close-up", 5], ["The obstacle arrives", "wide", 5],
+    ["The push: someone raises the stakes", "close-up", 5], ["The surprise", "insert", 4], ["Cliffhanger: the look that asks what next", "close-up", 4] ] },
+  { key: "reveal", name: "The reveal", about: "Five panels that build to one discovery.", panels: [
+    ["The calm before", "wide", 5], ["The clue, seen up close", "insert", 4], ["Realisation on their face", "close-up", 4],
+    ["The confrontation", "medium", 6], ["Last image before the cut", "close-up", 3] ] },
+  { key: "twohander", name: "Two people talking", about: "Eight panels for a back-and-forth between two characters.", panels: [
+    ["Establish the room and both people", "wide", 4], ["A makes the opening move", "close-up", 5], ["B reacts", "close-up", 4], ["The object they both want", "insert", 3],
+    ["A pushes harder", "medium", 5], ["B breaks or bluffs", "close-up", 5], ["The turn: power changes hands", "medium", 5], ["Last look", "close-up", 3] ] },
+];
+
 // ---------- running things ----------
 
 type Plan = { jobs: (NewJob & { take?: { shotId: string; kind: string; note: string } })[]; skipped: string[] };
@@ -309,6 +322,7 @@ const routes: [string, RegExp, Handler][] = [
       characters: await sql`select id, name, voice, sheet_asset_id from characters where drama_id = ${episode.drama_id} order by created_at`,
       places: await sql`select id, name from memory_items where drama_id = ${episode.drama_id} and kind = 'place' order by created_at`,
       shots: await sql`select * from shots where episode_id = ${episode.id} order by idx`,
+      templates: TEMPLATES.map(({ key, name, about, panels }) => ({ key, name, about, panels: panels.length })),
       takes: await sql`select t.id, t.shot_id, t.kind, t.status, t.asset_id, t.picked, t.note, t.direction, t.error, t.model, t.cost_cents::float, t.created_at
         from takes t join shots s on s.id = t.shot_id where s.episode_id = ${episode.id} order by t.created_at`,
       jobs: await sql`select id, type, label, status, progress, detail, shot_id from jobs where episode_id = ${episode.id} and status in ('queued','running') order by created_at`,
@@ -362,6 +376,23 @@ const routes: [string, RegExp, Handler][] = [
     }
     return { count: files.length };
   }],
+  ["POST", /^episodes\/([^/]+)\/template$/, async (c) => {
+    const ep = await own("episodes", c.p[0], c.ws);
+    const tpl = TEMPLATES.find((x) => x.key === c.body.template);
+    if (!tpl) throw new HttpError(400, "Unknown template.");
+    const [n] = await sql`select coalesce(max(idx), 0) as last from shots where episode_id = ${ep.id}`;
+    let idx = n.last;
+    for (const [guide, framing, seconds] of tpl.panels)
+      await sql`insert into shots (workspace_id, episode_id, idx, guide, framing, seconds) values (${c.ws}, ${ep.id}, ${++idx}, ${guide}, ${framing}, ${seconds})`;
+    return { count: tpl.panels.length };
+  }],
+  ["POST", /^episodes\/([^/]+)\/share$/, async (c) => {
+    const ep = await own("episodes", c.p[0], c.ws);
+    const token = ep.share_token || crypto.randomBytes(18).toString("base64url");
+    if (!ep.share_token) await sql`update episodes set share_token = ${token} where id = ${ep.id}`;
+    return { url: `${publicBase() || c.url.origin}/share/${token}` };
+  }],
+  ["DELETE", /^episodes\/([^/]+)\/share$/, async (c) => sql`update episodes set share_token = null where id = ${c.p[0]} and workspace_id = ${c.ws}`.then(() => ({}))],
   ["POST", /^episodes\/([^/]+)\/reorder$/, async (c) => {
     const ep = await own("episodes", c.p[0], c.ws);
     const current = await sql`select id from shots where episode_id = ${ep.id} order by idx`;
@@ -512,6 +543,23 @@ async function serveAsset(req: Request, url: URL, id: string): Promise<Response>
   return new Response(Readable.toWeb(fs.createReadStream(file)) as ReadableStream, { headers: { ...headers, "Content-Length": String(size) } });
 }
 
+/** The view-only storyboard behind a secret link: the board as data, or one of its pictures. Nothing else is reachable through it. */
+async function sharedBoard(req: Request, url: URL, token: string, assetId?: string): Promise<Response> {
+  const [ep] = token.length >= 16 ? await sql`select e.id, e.number, e.title, e.synopsis, d.title as drama from episodes e join dramas d on d.id = e.drama_id where e.share_token = ${token}` : [];
+  if (!ep) return json({ error: "This link no longer works." }, 404);
+  const shots = await sql`select s.id, s.idx, s.framing, s.seconds, s.picture, s.line, s.delivery, c.name as speaker,
+      (select t.asset_id from takes t where t.shot_id = s.id and t.kind = 'image' and t.status = 'done' and t.asset_id is not null order by t.picked desc, t.created_at desc limit 1) as asset_id
+    from shots s left join characters c on c.id = s.speaker_id where s.episode_id = ${ep.id} order by s.idx`;
+  if (assetId) {
+    if (!shots.some((s) => s.asset_id === assetId)) return json({ error: "Not found." }, 404);
+    const a = await getAsset(assetId);
+    if (!a) return json({ error: "Not found." }, 404);
+    return new Response(Readable.toWeb(fs.createReadStream(assetPath(a))) as ReadableStream, { headers: { "Content-Type": a.mime, "Cache-Control": "private, max-age=3600" } });
+  }
+  return json({ drama: ep.drama, number: ep.number, title: ep.title, synopsis: ep.synopsis,
+    shots: shots.map((s) => ({ number: s.idx, framing: s.framing, seconds: s.seconds, picture: s.picture, line: s.line, delivery: s.delivery, speaker: s.speaker, image: s.asset_id ? `/api/share/${token}/asset/${s.asset_id}` : null })) });
+}
+
 export async function handle(req: Request, path: string[]): Promise<Response> {
   const url = new URL(req.url);
   const route = path.join("/");
@@ -521,6 +569,7 @@ export async function handle(req: Request, path: string[]): Promise<Response> {
     if (route === "health") return json({ ok: true });
     if (req.method === "GET" && path[0] === "assets" && path[1]) return serveAsset(req, url, path[1]);
     if (path[0] === "mcp") return handleMcp(req, path[1]);
+    if (req.method === "GET" && path[0] === "share" && path[1]) return sharedBoard(req, url, path[1], path[3]);
     if (req.method === "GET" && route === "auth/config") return json({ mail: mailConfigured() });
 
     const isJson = (req.headers.get("content-type") || "").includes("application/json");

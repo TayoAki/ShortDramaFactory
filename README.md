@@ -8,7 +8,7 @@ A control room for making short vertical AI dramas: plan a series, make every sh
 - **Cast**: character sheets made once and used as the reference for every shot, plus a voice per character with a demo.
 - **Memory**: places, props and rules that every episode reuses.
 - **Episodes**: an AI writer turns a brief into a shot list. Each shot has a plan (picture, motion, line, delivery) that you edit and approve.
-- **Storyboard**: drop in your own pictures and each becomes a shot frame, with its script beside it. An uploaded picture is the shot's frame and also a reference when new versions are generated. Shots can be reordered by dragging or with arrows, and the writer can fill in the script from the pictures.
+- **Storyboard**: drop in your own pictures and each becomes a shot frame, with its script beside it. An uploaded picture is the shot's frame and also a reference when new versions are generated. Shots can be reordered by dragging or with arrows, and the writer can fill in the script from the pictures. A board can start from a template, and can be shared by a view-only link that prints as a PDF.
 - **Making**: pictures first, then videos, voices and lip-sync. Several takes per shot, a pick per kind, and a note on any take that the "Redo noted" button turns into a new take.
 - **Queue and Monitor**: everything runs as background jobs. The Monitor shows what is rendering, what is waiting, what failed and what it cost.
 - **Cost before you run**: every run shows its job count and estimated cost first, and a monthly budget stops the queue from overspending.

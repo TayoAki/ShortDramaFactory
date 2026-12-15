@@ -149,6 +149,7 @@ export default function EpisodePage({ params }: { params: Promise<{ id: string; 
       {view === "Storyboard" || shots.length === 0 ? (
         <div className="mt-5">
           <Storyboard episode={eid} shots={shots} takes={byShot} characters={data.characters} mutate={mutate} patch={patch} onOpen={(sid) => { setSel(sid); setView("Takes"); }}
+            templates={data.templates} shared={!!ep.share_token}
             scripting={scripting} onScript={() => run("Write script from pictures", { action: "script" }, "The writer looks at each shot's picture, in order, and fills in what is still empty: what happens, the line, who speaks and how. Text you already wrote stays.")} />
           {makingPanel}
         </div>

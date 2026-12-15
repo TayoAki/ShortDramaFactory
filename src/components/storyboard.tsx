@@ -1,7 +1,7 @@
 "use client";
 import { useRef, useState } from "react";
 import { api, asset } from "@/lib/client";
-import { AutoText, Button, ErrorNote, Select, cx, useAction } from "@/components/ui";
+import { AutoText, Button, ErrorNote, Input, Modal, Select, cx, useAction } from "@/components/ui";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Props = {
@@ -14,6 +14,8 @@ type Props = {
   onOpen: (shotId: string) => void;
   onScript: () => void;
   scripting: boolean;
+  templates: { key: string; name: string; about: string; panels: number }[];
+  shared: boolean;
 };
 
 const SHOT = "application/x-sdf-shot";
@@ -23,7 +25,8 @@ const images = (list: FileList | null) => Array.from(list ?? []).filter((f) => f
  * The episode as a storyboard: each row is one shot, with its frame on the left and its script on the right.
  * Dropping pictures on the board adds one shot per picture; dropping one on a frame replaces that shot's picture.
  */
-export function Storyboard({ episode, shots, takes, characters, mutate, patch, onOpen, onScript, scripting }: Props) {
+export function Storyboard({ episode, shots, takes, characters, mutate, patch, onOpen, onScript, scripting, templates, shared }: Props) {
+  const [sharing, setSharing] = useState(false);
   const a = useAction();
   const [drag, setDrag] = useState<string | null>(null);
   const [target, setTarget] = useState<string | null>(null);
@@ -64,10 +67,12 @@ export function Storyboard({ episode, shots, takes, characters, mutate, patch, o
     <div data-region="storyboard" className="space-y-3">
       <div data-region="board-tools" className="flex flex-wrap items-center gap-3">
         <p className="min-w-0 flex-1 basis-64 text-sm text-dim">
-          {shots.length ? "Each panel is one shot: its picture, then what happens in the frame. Drag a panel by its number to change the order." : "A storyboard is a row of panels, one per shot."}
+          {shots.length ? "Each panel is one shot: its picture, then what happens in the frame. Drag a panel by its picture to change the order." : "A storyboard is a row of panels, one per shot."}
         </p>
         {shots.length > 0 && <Button busy={scripting} disabled={!hasPictures} onClick={onScript}>{scripting ? "Writing from the pictures" : "Write script from pictures"}</Button>}
+        {shots.length > 0 && <Button data-region="share" onClick={() => setSharing(true)}>{shared ? "Shared" : "Share"}</Button>}
       </div>
+      {sharing && <ShareDialog episode={episode} shared={shared} mutate={mutate} onClose={() => setSharing(false)} />}
       <ErrorNote>{a.error}</ErrorNote>
       <ol className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
         {shots.map((s, i) => (
@@ -82,6 +87,23 @@ export function Storyboard({ episode, shots, takes, characters, mutate, patch, o
         ))}
         {drop}
       </ol>
+      {shots.length === 0 && (
+        <div data-region="templates">
+          <h3 className="mb-2 text-sm font-semibold">Or start with a template</h3>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {templates.map((tpl) => (
+              <button key={tpl.key} disabled={a.busy} onClick={() => a.run(async () => { await api(`episodes/${episode}/template`, { body: { template: tpl.key } }); await mutate(); })} className="rounded-xl border border-line bg-panel p-4 text-left hover:border-accent disabled:opacity-50">
+                <div className="mb-3 flex gap-1" aria-hidden>
+                  {Array.from({ length: tpl.panels }, (_, i) => <span key={i} className="h-9 flex-1 rounded-sm border border-line bg-raised" />)}
+                </div>
+                <div className="font-medium">{tpl.name}</div>
+                <p className="mt-0.5 text-sm text-dim">{tpl.about}</p>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }
@@ -131,6 +153,9 @@ function Frame({ s, takes, characters, mutate, patch, onOpen, first, last, onMov
       <div className="p-2">
         <button
           aria-label={still ? `Replace the picture of shot ${s.idx}` : `Add a picture to shot ${s.idx}`}
+          draggable
+          onDragStart={(e) => { e.dataTransfer.setData(SHOT, s.id); e.dataTransfer.effectAllowed = "move"; onDragStart(); }}
+          onDragEnd={onDragEnd}
           onClick={() => input.current?.click()}
           onDragOver={(e) => { if (e.dataTransfer.types.includes(SHOT)) return; e.preventDefault(); e.stopPropagation(); setOver(true); }}
           onDragLeave={() => setOver(false)}
@@ -139,7 +164,7 @@ function Frame({ s, takes, characters, mutate, patch, onOpen, first, last, onMov
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {still && <img src={asset(still.asset_id)} alt="" loading="lazy" className="size-full object-cover" />}
-          {!still && !a.busy && <span className="absolute inset-0 grid place-items-center px-3 text-center text-sm text-dim">Add the picture for this shot</span>}
+          {!still && !a.busy && <span className="absolute inset-0 grid place-items-center px-3 text-center text-sm text-dim">{s.guide || "Add the picture for this shot"}</span>}
           {(still || a.busy) && (
             <span className={cx("absolute inset-x-0 bottom-0 bg-panel/90 px-1 py-1 text-center text-[11px] font-medium text-dim", !a.busy && "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100")}>
               {a.busy ? "Uploading" : "Replace picture"}
@@ -151,7 +176,7 @@ function Frame({ s, takes, characters, mutate, patch, onOpen, first, last, onMov
       <div className="grid flex-1 content-start gap-2 px-2 pb-2">
         <label>
           <span className={label}>What happens</span>
-          <AutoText rows={3} value={s.picture} onSave={(v) => p({ picture: v })} placeholder="Describe the frame" className="!px-2 !py-1.5" />
+          <AutoText rows={3} value={s.picture} onSave={(v) => p({ picture: v })} placeholder={s.guide || "Describe the frame"} className="!px-2 !py-1.5" />
         </label>
         <label>
           <span className={label}>Line</span>
@@ -173,5 +198,33 @@ function Frame({ s, takes, characters, mutate, patch, onOpen, first, last, onMov
         <Button small kind={s.approved ? "plain" : "primary"} className="ml-auto" onClick={() => p({ approved: !s.approved })}>{s.approved ? "Approved ✓" : "Approve"}</Button>
       </div>
     </li>
+  );
+}
+
+/** Turns the view-only link on, shows it, and turns it off again. */
+function ShareDialog({ episode, shared, mutate, onClose }: { episode: string; shared: boolean; mutate: Props["mutate"]; onClose: () => void }) {
+  const [url, setUrl] = useState("");
+  const [copied, setCopied] = useState(false);
+  const a = useAction();
+  const start = () => a.run(async () => { const r = await api<{ url: string }>(`episodes/${episode}/share`, { method: "POST" }); setUrl(r.url); await mutate(); });
+  const stop = () => a.run(async () => { await api(`episodes/${episode}/share`, { method: "DELETE" }); setUrl(""); await mutate(); onClose(); });
+  return (
+    <Modal title="Share this storyboard" onClose={onClose}>
+      <p className="text-sm text-dim">Anyone with the link can view the board without an account. They cannot change anything, and the page prints as a PDF.</p>
+      {url ? (
+        <div className="mt-4 flex gap-2">
+          <Input readOnly value={url} aria-label="Share link" onFocus={(e) => e.target.select()} className="font-mono text-xs" />
+          <Button kind="primary" onClick={() => { void navigator.clipboard.writeText(url); setCopied(true); }}>{copied ? "Copied" : "Copy"}</Button>
+        </div>
+      ) : (
+        <div className="mt-4"><Button kind="primary" busy={a.busy} onClick={start}>{shared ? "Show the link" : "Create a view-only link"}</Button></div>
+      )}
+      <div className="mt-3"><ErrorNote>{a.error}</ErrorNote></div>
+      <div className="mt-5 flex items-center gap-2">
+        {url && <a href={url} target="_blank" rel="noreferrer" className="text-sm text-dim hover:text-ink">Open the shared page</a>}
+        {(shared || url) && <Button kind="danger" small className="ml-auto" onClick={stop}>Stop sharing</Button>}
+        <Button kind="ghost" small className={shared || url ? "" : "ml-auto"} onClick={onClose}>Done</Button>
+      </div>
+    </Modal>
   );
 }

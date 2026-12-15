@@ -150,6 +150,8 @@ alter table workspaces add column if not exists fal_key_enc text;
 alter table takes add column if not exists direction text not null default '';
 alter table jobs add column if not exists dismissed boolean not null default false;
 drop table if exists pending_signups;
+alter table shots add column if not exists guide text not null default '';
+alter table episodes add column if not exists share_token text unique;
 create table if not exists api_tokens (
   id uuid primary key default gen_random_uuid(),
   workspace_id uuid not null references workspaces(id) on delete cascade,
