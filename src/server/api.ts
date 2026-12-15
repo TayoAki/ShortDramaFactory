@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import { Readable } from "node:stream";
 import { sql, migrate } from "./db";
-import { currentUser, encrypt, HttpError, login, logout, signup, type Me } from "./auth";
+import { currentUser, encrypt, HttpError, login, logout, signup, verifySignup, type Me } from "./auth";
 import { DEFAULTS, FLAT_CENTS, apiKeyFor, getWorkspace, monthSpendCents, type Settings } from "./settings";
 import { checkBudget, enqueue, estimateVideoCents, startWorker, type NewJob } from "./jobs";
-import { assetPath, checkAssetSig, getAsset, saveAsset, sniffMime } from "./storage";
+import { assetPath, checkAssetSig, getAsset, publicBase, saveAsset, sniffMime } from "./storage";
 import { toMp3 } from "./ffmpeg";
 import * as or from "./openrouter";
 import { FAL_MODELS, isFal } from "./fal";
@@ -184,7 +184,11 @@ const routes: [string, RegExp, Handler][] = [
     const dramas = await sql`select d.*, (select count(*)::int from episodes e where e.drama_id = d.id) as episodes,
         (select count(*)::int from episodes e where e.drama_id = d.id and e.final_asset_id is not null) as exported,
         (select count(*)::int from characters ch where ch.drama_id = d.id) as characters,
-        (select ch.sheet_asset_id from characters ch where ch.drama_id = d.id and ch.sheet_asset_id is not null order by ch.created_at limit 1) as cover
+        (select ch.sheet_asset_id from characters ch where ch.drama_id = d.id and ch.sheet_asset_id is not null order by ch.created_at limit 1) as cover,
+        greatest(d.created_at,
+          (select max(coalesce(j.finished_at, j.created_at)) from jobs j where j.drama_id = d.id),
+          (select max(e.created_at) from episodes e where e.drama_id = d.id),
+          (select max(ch.created_at) from characters ch where ch.drama_id = d.id)) as edited_at
       from dramas d where workspace_id = ${c.ws} order by created_at desc`;
     // The episode to pick up: the earliest one not exported yet, otherwise the latest one.
     const next = await sql`select distinct on (drama_id) drama_id, id, number, title from episodes
@@ -437,6 +441,10 @@ export async function handle(req: Request, path: string[]): Promise<Response> {
     startWorker();
     if (route === "health") return json({ ok: true });
     if (req.method === "GET" && path[0] === "assets" && path[1]) return serveAsset(req, url, path[1]);
+    if (req.method === "GET" && route === "auth/verify") {
+      const ok = await verifySignup(url.searchParams.get("token") || "");
+      return new Response(null, { status: 303, headers: { Location: ok ? "/" : "/login?link=expired" } });
+    }
 
     const isJson = (req.headers.get("content-type") || "").includes("application/json");
     const body: Row = isJson ? await req.json().catch(() => ({})) : {};
@@ -446,7 +454,7 @@ export async function handle(req: Request, path: string[]): Promise<Response> {
       const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
       if (origin && host && new URL(origin).host !== host) return json({ error: "Cross-site request refused." }, 403);
     }
-    if (req.method === "POST" && route === "auth/signup") return await signup(str(body.email, 200), str(body.password, 200), str(body.name, 100)), json({});
+    if (req.method === "POST" && route === "auth/signup") return json(await signup(str(body.email, 200), str(body.password, 200), str(body.name, 100), publicBase() || url.origin));
     if (req.method === "POST" && route === "auth/login") return await login(str(body.email, 200), str(body.password, 200)), json({});
     if (req.method === "POST" && route === "auth/logout") return await logout(), json({});
 

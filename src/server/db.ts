@@ -149,6 +149,13 @@ create index if not exists takes_shot_idx on takes(shot_id);
 alter table workspaces add column if not exists fal_key_enc text;
 alter table takes add column if not exists direction text not null default '';
 alter table jobs add column if not exists dismissed boolean not null default false;
+create table if not exists pending_signups (
+  token_hash text primary key,
+  email text not null,
+  name text,
+  password_hash text not null,
+  expires_at timestamptz not null
+);
 `;
 
 export function migrate(): Promise<void> {

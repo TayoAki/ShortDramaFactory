@@ -53,8 +53,13 @@ export async function assetDataUrl(id: string): Promise<string> {
 }
 
 /** A link a model provider can fetch without a login. It stops working after a day. */
+/** The app's public address, without a trailing slash, or an empty string when the server does not know it. */
+export function publicBase(): string {
+  return (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "")).replace(/\/$/, "");
+}
+
 export function signedAssetUrl(id: string): string | null {
-  const base = process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "");
+  const base = publicBase();
   if (!base) return null;
   const exp = Math.floor(Date.now() / 1000) + 86400;
   return `${base.replace(/\/$/, "")}/api/assets/${id}?exp=${exp}&sig=${hmac(`${id}.${exp}`)}`;

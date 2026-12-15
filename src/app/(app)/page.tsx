@@ -1,18 +1,13 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { api, money, refresh, useApi } from "@/lib/client";
+import { ago, api, money, refresh, useApi } from "@/lib/client";
 import { Bar, Button, Chip, Empty, Select } from "@/components/ui";
 import { GettingStarted } from "@/components/getting-started";
 
 type Job = { id: string; label: string; status: string; progress: number; detail: string; est_cents: number; cost_cents: number; error: string | null; finished_at: string; started_at: string | null; episode_id: string | null; drama_id: string | null; number?: number | null; drama?: string | null };
 
 const link = (j: Job) => (j.episode_id && j.drama_id ? `/dramas/${j.drama_id}/episodes/${j.episode_id}` : j.drama_id ? `/dramas/${j.drama_id}` : null);
-const ago = (iso: string) => {
-  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
-  return s < 60 ? "just now" : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : `${Math.floor(s / 86400)} d ago`;
-};
-
 export default function Monitor() {
   const { data } = useApi("monitor", 2500);
   const [status, setStatus] = useState("all");
