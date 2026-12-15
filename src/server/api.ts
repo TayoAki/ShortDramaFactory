@@ -35,6 +35,16 @@ async function own(table: string, id: string, ws: string): Promise<Row> {
   return r;
 }
 
+async function addUploadedPicture(ws: string, shotId: string, file: File) {
+  if (file.size > 12 * 1024 * 1024) throw new HttpError(400, `"${file.name}" is over 12 MB. Use a smaller picture.`);
+  const buf = Buffer.from(await file.arrayBuffer());
+  const mime = sniffMime(buf, "");
+  if (!mime.startsWith("image/")) throw new HttpError(400, `"${file.name}" is not a PNG, JPEG or WebP picture.`);
+  const assetId = await saveAsset(ws, "upload", buf, mime);
+  await sql`update takes set picked = false where shot_id = ${shotId} and kind = 'image'`;
+  await sql`insert into takes (workspace_id, shot_id, kind, status, asset_id, picked, model) values (${ws}, ${shotId}, 'image', 'done', ${assetId}, true, 'upload')`;
+}
+
 // ---------- running things ----------
 
 type Plan = { jobs: (NewJob & { take?: { shotId: string; kind: string; note: string } })[]; skipped: string[] };
@@ -326,6 +336,27 @@ const routes: [string, RegExp, Handler][] = [
     const [n] = await sql`select coalesce(max(idx), 0) + 1 as next from shots where episode_id = ${ep.id}`;
     const [r] = await sql`insert into shots (workspace_id, episode_id, idx) values (${c.ws}, ${ep.id}, ${n.next}) returning id`;
     return { id: r.id };
+  }],
+  // The person's own pictures. Each becomes a finished picture take, picked, so later steps use it as the shot's frame.
+  ["POST", /^shots\/([^/]+)\/image$/, async (c) => {
+    const shot = await own("shots", c.p[0], c.ws);
+    const file = (await c.req.formData()).get("file");
+    if (!(file instanceof File)) throw new HttpError(400, "Choose a picture to upload.");
+    await addUploadedPicture(c.ws, shot.id, file);
+    return {};
+  }],
+  ["POST", /^episodes\/([^/]+)\/storyboard$/, async (c) => {
+    const ep = await own("episodes", c.p[0], c.ws);
+    const files = (await c.req.formData()).getAll("files").filter((f): f is File => f instanceof File);
+    if (!files.length) throw new HttpError(400, "Choose one or more pictures to upload.");
+    if (files.length > 24) throw new HttpError(400, "Upload at most 24 pictures at a time.");
+    const [n] = await sql`select coalesce(max(idx), 0) as last from shots where episode_id = ${ep.id}`;
+    let idx = n.last;
+    for (const file of files) {
+      const [s] = await sql`insert into shots (workspace_id, episode_id, idx) values (${c.ws}, ${ep.id}, ${++idx}) returning id`;
+      await addUploadedPicture(c.ws, s.id, file);
+    }
+    return { count: files.length };
   }],
   ["POST", /^episodes\/([^/]+)\/approve-all$/, async (c) => {
     await sql`update shots set approved = true where episode_id = ${c.p[0]} and workspace_id = ${c.ws}`;

@@ -155,6 +155,11 @@ const HANDLERS: Record<string, (job: Job) => Promise<number>> = {
         refNotes.push(`Reference image ${refs.length} is ${ch.name}. Keep the face, hair and outfit the same.`);
       }
     }
+    const [own] = await sql`select asset_id from takes where shot_id = ${c.shot.id} and kind = 'image' and model = 'upload' and status = 'done' order by picked desc, created_at desc limit 1`;
+    if (own) {
+      refs.push(await assetDataUrl(own.asset_id));
+      refNotes.push(`Reference image ${refs.length} is the director's own reference for this shot. Follow its composition, framing and mood.`);
+    }
     if (place?.asset_id) {
       refs.push(await assetDataUrl(place.asset_id));
       refNotes.push(`Reference image ${refs.length} is the location, ${place.name}. Keep the room the same.`);

@@ -44,11 +44,16 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               <div className="text-xs text-dim">of {money(s.budget)} budget</div>
             </Link>
           )}
-          <div className="flex items-center gap-2 px-1 md:mt-3">
-            <span className="hidden min-w-0 flex-1 truncate text-xs text-dim md:block">{data?.user?.email}</span>
-            <button className="text-xs text-dim hover:text-ink" onClick={async () => { await api("auth/logout", { method: "POST" }); window.location.href = "/login"; }}>
-              Sign out
-            </button>
+          <div className="px-1 md:mt-3">
+            <div className="hidden truncate text-xs text-dim md:block">{data?.user?.email}</div>
+            <div className="flex items-center gap-3 md:mt-1.5">
+              <button className="whitespace-nowrap text-xs text-dim hover:text-ink" onClick={() => { const dark = document.documentElement.classList.toggle("dark"); try { localStorage.setItem("sdf_theme", dark ? "dark" : "light"); } catch {} }}>
+                Light / dark
+              </button>
+              <button className="whitespace-nowrap text-xs text-dim hover:text-ink md:ml-auto" onClick={async () => { await api("auth/logout", { method: "POST" }); window.location.href = "/login"; }}>
+                Sign out
+              </button>
+            </div>
           </div>
         </div>
       </aside>

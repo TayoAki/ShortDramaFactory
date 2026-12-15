@@ -3,7 +3,8 @@ import Link from "next/link";
 import { use, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, asset, money, refresh, useApi } from "@/lib/client";
-import { AutoText, Bar, Button, Chip, Empty, ErrorNote, Field, Modal, Select, cx, useAction } from "@/components/ui";
+import { AutoText, Bar, Button, Chip, ErrorNote, Field, Modal, Select, cx, useAction } from "@/components/ui";
+import { Storyboard } from "@/components/storyboard";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Ask = { title: string; body: Row; note?: string };
@@ -20,6 +21,7 @@ export default function EpisodePage({ params }: { params: Promise<{ id: string; 
   const { data: settings } = useApi("settings");
   const [sel, setSel] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
+  const [view, setView] = useState<"Storyboard" | "Takes">("Storyboard");
   const a = useAction();
   const router = useRouter();
 
@@ -129,15 +131,21 @@ export default function EpisodePage({ params }: { params: Promise<{ id: string; 
         </div>
       )}
 
-      {shots.length === 0 ? (
-        <div className="mt-6">
-          <Empty title={writing ? "Writing the shot list…" : "No shots yet"}>
-            {writing ? "This takes about half a minute." : "Write the episode with AI from the brief above, or add shots by hand."}
-            {!writing && <div className="mt-4"><Button onClick={() => a.run(async () => { await api(`${key}/shots`, { method: "POST" }); await mutate(); })}>Add a shot</Button></div>}
-          </Empty>
+      <div role="tablist" data-region="views" className="mt-6 flex items-center gap-1 border-b border-line">
+        {(["Storyboard", "Takes"] as const).map((v) => (
+          <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)} className={cx("-mb-px border-b-2 px-4 py-2.5 text-sm font-medium", view === v ? "border-accent text-ink" : "border-transparent text-dim hover:text-ink")}>
+            {v}
+          </button>
+        ))}
+        {writing && <span className="ml-auto text-sm text-dim">Writing the shot list…</span>}
+      </div>
+
+      {view === "Storyboard" || shots.length === 0 ? (
+        <div className="mt-5">
+          <Storyboard episode={eid} shots={shots} takes={byShot} characters={data.characters} mutate={mutate} patch={patch} onOpen={(sid) => { setSel(sid); setView("Takes"); }} />
         </div>
       ) : (
-        <div className="mt-6 grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+        <div className="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
           <section>
             <div className="mb-2 flex items-center gap-2">
               <h2 className="text-sm font-semibold">Shot list</h2>

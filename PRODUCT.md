@@ -23,7 +23,7 @@ Short Drama Factory is a hosted control room for making vertical AI short dramas
 
 ## Operating Context
 
-The workflow runs in order: add a key, start a drama, add the cast and memory, write an episode, approve shots, make pictures, then videos, voices and lip-sync, add music, export. Generation runs as background jobs that can take minutes, so people queue work and come back to pick takes. The Monitor is the home page and shows what is running, what is waiting, what failed and what it cost.
+The workflow runs in order: add a key, start a drama, add the cast and memory, write an episode or start its storyboard from uploaded pictures with the script beside each frame, approve shots, make pictures, then videos, voices and lip-sync, add music, export. Generation runs as background jobs that can take minutes, so people queue work and come back to pick takes. The Monitor is the home page and shows what is running, what is waiting, what failed and what it cost.
 
 ## Capabilities and Constraints
 
@@ -36,7 +36,7 @@ The workflow runs in order: add a key, start a drama, add the cast and memory, w
 ## Brand Commitments
 
 - Name: Short Drama Factory.
-- The dark studio interface with the amber accent is a commitment, not a placeholder.
+- The interface opens in a light theme with an amber accent. A dark theme is one switch away and must keep working.
 - Wording stays plain: pictures, takes and steps, with no jargon such as nodes or pipelines.
 
 ## Evidence on Hand
